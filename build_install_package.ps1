@@ -18,10 +18,21 @@
 # records it in the database (tbGAppSettings: InstalledVersion). The package
 # lands in <Output>_<Version>, with a VERSION.txt, so two packages never mix.
 
+#
+# The database: the numbered scripts in MonicipalYBD\Database\Migrations go
+# into <Output>\Database\Migrations; the installer creates / upgrades the
+# database from them. BEFORE anything is published, every object in the
+# development database (-DevServer / -DevDatabase, Windows login) must be
+# created by one of those scripts - otherwise the build stops, so a package
+# can never be missing a table, view, procedure or function. The list of
+# expected objects (schema_objects.txt) is written fresh from that database.
+
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$Output = "C:\MunicipalDiscountWeb\InstallPackage"
+    [string]$Output = "C:\MunicipalDiscountWeb\InstallPackage",
+    [string]$DevServer = "DESKTOP-MUPUTRI\GORENSQLEXPRESS",
+    [string]$DevDatabase = "MunicipalDiscount"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +48,39 @@ $web     = Join-Path $PSScriptRoot 'MunicipalDiscountWeb\MunicipalDiscountWeb.cs
 $setup   = Join-Path $PSScriptRoot 'MunicipalDiscountWeb.Setup\MunicipalDiscountWeb.Setup.csproj'
 $desktop = Join-Path $repos 'MunicipalDiscount\MunicipalDiscount.csproj'
 $ybd     = Join-Path $repos 'MonicipalYBD\MonicipalYBD.csproj'
+$migrations = Join-Path $repos 'MonicipalYBD\Database\Migrations'
+
+# ── database completeness check (before anything is built) ──────────────
+# Objects SSMS adds for database diagrams, and the installer's own record
+# table, are not part of the system's scripts.
+$notScripted = @('sysdiagrams', 'sp_alterdiagram', 'sp_creatediagram', 'sp_dropdiagram',
+                 'sp_helpdiagramdefinition', 'sp_helpdiagrams', 'sp_renamediagram',
+                 'sp_upgraddiagrams', 'fn_diagramobjects', 'tbDbSchemaVersions')
+
+$scriptFiles = Get-ChildItem $migrations -Filter '*.sql' | Where-Object { $_.Name -match '^\d{4}_.+\.sql$' } | Sort-Object Name
+if ($scriptFiles.Count -eq 0) { throw "No migration scripts in $migrations" }
+
+$created = @{}
+$createRx = [regex]'(?i)CREATE\s+(?:OR\s+ALTER\s+)?(TABLE|VIEW|PROCEDURE|PROC|FUNCTION)\s+(?:\[?dbo\]?\.)?\[?(\w+)\]?'
+foreach ($f in $scriptFiles) {
+    foreach ($m in $createRx.Matches([IO.File]::ReadAllText($f.FullName))) { $created[$m.Groups[2].Value.ToLowerInvariant()] = $true }
+}
+
+$typeName = @{ 'U' = 'TABLE'; 'V' = 'VIEW'; 'P' = 'PROCEDURE'; 'FN' = 'FUNCTION'; 'IF' = 'FUNCTION'; 'TF' = 'FUNCTION' }
+$devConn = New-Object System.Data.SqlClient.SqlConnection("Server=$DevServer;Database=$DevDatabase;Integrated Security=True")
+$devConn.Open()
+$cmd = $devConn.CreateCommand()
+$cmd.CommandText = "SELECT RTRIM(type), name FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U','V','P','FN','IF','TF') AND SCHEMA_NAME(schema_id) = 'dbo' ORDER BY type, name"
+$rd = $cmd.ExecuteReader()
+$devObjects = @()
+while ($rd.Read()) { if ($notScripted -notcontains $rd.GetString(1)) { $devObjects += ,@($typeName[$rd.GetString(0)], $rd.GetString(1)) } }
+$devConn.Close()
+
+$unscripted = $devObjects | Where-Object { -not $created.ContainsKey($_[1].ToLowerInvariant()) } | ForEach-Object { "$($_[0]) $($_[1])" }
+if ($unscripted) {
+    throw ("Database objects without a migration script (add a new numbered script to $migrations):`n  " + ($unscripted -join "`n  "))
+}
+Write-Host "Database check: all $($devObjects.Count) objects in $DevDatabase have a script ($($scriptFiles.Count) scripts)." -ForegroundColor Green
 
 function Publish([string]$title, [string]$project, [string]$target, [string[]]$extra) {
     Write-Host ""
@@ -73,6 +117,14 @@ Publish 'Collection app (MonicipalYBD)' $ybd (Join-Path $Output 'ybd') @()
 $ybdScripts = Join-Path $Output 'ybd\PythonScripts\PythonScripts\Scripts'
 New-Item -ItemType Directory -Force $ybdScripts | Out-Null
 Copy-Item (Join-Path $repos 'MonicipalYBD\PythonScripts\PythonScripts\Scripts\*.py') $ybdScripts -Force
+
+# The database scripts, and the fresh list of objects the installer verifies.
+$pkgMigrations = Join-Path $Output 'Database\Migrations'
+if (Test-Path $pkgMigrations) { Remove-Item $pkgMigrations -Recurse -Force }
+New-Item -ItemType Directory -Force $pkgMigrations | Out-Null
+$scriptFiles | Copy-Item -Destination $pkgMigrations -Force
+$devObjects | ForEach-Object { "$($_[0])`tdbo.$($_[1])" } |
+    Set-Content -Path (Join-Path $pkgMigrations 'schema_objects.txt') -Encoding UTF8
 
 Copy-Item (Join-Path $PSScriptRoot 'SETUP.md') $Output -Force
 

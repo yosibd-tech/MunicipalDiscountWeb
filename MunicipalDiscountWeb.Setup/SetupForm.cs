@@ -430,6 +430,8 @@ public class SetupForm : Form
     /// Sensible starting values. The source folder is guessed from where this
     /// exe sits, since the published app is normally carried next to it.
     /// </summary>
+    private string _migrationsFolder = "";
+
     private void FillDefaults()
     {
         // The install package is Setup\ + app\ + desktop\ + ybd\ side by side
@@ -439,6 +441,9 @@ public class SetupForm : Form
         string beside = Path.Combine(package, "app");
         string desktopBeside = Path.Combine(package, "desktop");
         string ybdBeside = Path.Combine(package, "ybd");
+
+        // The database scripts travel in the package (build_install_package.ps1).
+        _migrationsFolder = Path.Combine(package, "Database", "Migrations");
 
         _source.Text = Directory.Exists(beside) ? beside : @"C:\MunicipalDiscountWeb\app";
         _target.Text = @"C:\MunicipalDiscountWeb\app";
@@ -546,6 +551,14 @@ public class SetupForm : Form
                 $"החיבור הצליח.\n\nמסד נתונים: {database}\nמשתמשים בטבלת tbUsers: {users}",
                 "בדיקת חיבור", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
+        catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 4060)
+        {
+            // The login worked; only the database is missing - on a new
+            // municipality that's expected: the install creates it.
+            MessageBox.Show(this,
+                $"החיבור לשרת הצליח.\n\nמסד הנתונים '{database}' עדיין לא קיים — ההתקנה תיצור אותו במלואו.",
+                "בדיקת חיבור", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
         catch (Microsoft.Data.SqlClient.SqlException ex)
         {
             MessageBox.Show(this, Installer.ExplainSqlError(ex, server, database), "החיבור נכשל",
@@ -576,6 +589,7 @@ public class SetupForm : Form
             SqlUser = _sqlUser.Text.Trim(),
             SqlPassword = _useExistingPassword.Checked ? "" : _sqlPassword.Text,
             UseExistingPassword = _useExistingPassword.Checked,
+            MigrationsFolder = _migrationsFolder,
             InstallDesktop = _installDesktop.Checked,
             DesktopSourceFolder = _desktopSource.Text.Trim(),
             DesktopTargetFolder = _desktopTarget.Text.Trim(),

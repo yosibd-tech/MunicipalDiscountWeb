@@ -27,6 +27,13 @@ public class InstallOptions
     public string SqlPassword { get; set; } = "";
 
     /// <summary>
+    /// The numbered database scripts (package\Database\Migrations). The
+    /// installer creates the database from them when it is missing and runs
+    /// the new ones on an existing database — see DatabaseMigrator.
+    /// </summary>
+    public string MigrationsFolder { get; set; } = "";
+
+    /// <summary>
     /// Take the password from the appsettings.json already in the install folder
     /// instead of typing it again. It is stored encrypted for THIS machine, so
     /// this only works when the app was installed here before - a first install,

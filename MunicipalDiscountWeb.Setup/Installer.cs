@@ -44,6 +44,7 @@ public class Installer
         CopyApplication(o);
         CreateRegistryFolder(o);
         WriteAppSettings(o);
+        MigrateDatabase(o);
         TestDatabase(o);
         WriteParameters(o);
         InstallService(o);
@@ -352,6 +353,29 @@ public class Installer
 
     // ── 5. the database ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// Creates the database when missing, runs the scripts it hasn't had yet,
+    /// and verifies it is complete (DatabaseMigrator). No backup to restore.
+    /// </summary>
+    private void MigrateDatabase(InstallOptions o)
+    {
+        _step("יצירה / עדכון של מסד הנתונים");
+
+        DatabaseMigrator.Result r;
+        try
+        {
+            r = new DatabaseMigrator(_log).Run(o.SqlServer, o.SqlDatabase, o.SqlUser, o.SqlPassword,
+                                               o.MigrationsFolder, PackageVersion);
+        }
+        catch (SqlException ex)
+        {
+            throw new InvalidOperationException(ExplainSqlError(ex, o.SqlServer, o.SqlDatabase));
+        }
+
+        if (r.Created)
+            _log("מסד נתונים חדש נבנה במלואו: מבנה + נתוני פתיחה. בכניסה הראשונה: admin / admin");
+    }
+
     private void TestDatabase(InstallOptions o)
     {
         _step("בדיקת חיבור למסד הנתונים");
@@ -390,14 +414,14 @@ public class Installer
         {
             4060 =>
                 $"מסד הנתונים '{database}' לא קיים בשרת {server}.\n" +
-                "במחשב חדש יש קודם לשחזר אליו גיבוי (.bak) — ב-SSMS: Databases → Restore Database.",
+                "ההתקנה תיצור אותו בעצמה — אין צורך בגיבוי.",
             18456 =>
                 "הכניסה נדחתה: שם המשתמש או הסיסמה שגויים,\n" +
                 "או שהשרת מאפשר כניסת Windows בלבד.\n" +
                 "ב-SSMS: מאפייני השרת → Security → SQL Server and Windows Authentication mode,\n" +
                 "להפעיל את המשתמש (Logins → sa → Status → Enabled), ולהפעיל מחדש את שירות SQL Server.",
             208 =>
-                $"המסד '{database}' קיים אך אין בו טבלת tbUsers — כנראה מסד ריק ולא הגיבוי המשוחזר.",
+                $"המסד '{database}' קיים אך חסרה בו טבלה. ההתקנה בונה ומשלימה את המבנה — יש להריץ אותה.",
             2 or 53 or -1 or 26 or 40 =>
                 $"השרת '{server}' לא נמצא או אינו עונה.\n" +
                 "יש לבדוק ששירות SQL Server פועל ושם השרת נכון\n" +

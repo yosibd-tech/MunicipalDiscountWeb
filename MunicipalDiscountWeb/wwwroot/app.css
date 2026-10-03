@@ -1,0 +1,331 @@
+﻿/* Colours mirror the desktop ThemeHelper: primary #2A5298, success #27AE60. */
+:root {
+    --primary: #2A5298;
+    --primary-dark: #1e3c72;
+    --success: #27AE60;
+    --danger: #C0392B;
+    --warn: #B9770E;
+    --border: #d4dae5;
+    --bg: #f3f6fb;
+    --card: #ffffff;
+    --text: #1f2933;
+    --muted: #6b7280;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: Tahoma, Arial, "Segoe UI", sans-serif;
+    direction: rtl;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+}
+
+h1, h2, h3 { color: var(--primary); margin: 0 0 8px; }
+h1:focus { outline: none; }
+
+/* ---------- top bar ---------- */
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    background: var(--primary);
+    color: #fff;
+    padding: 6px 16px;
+}
+
+.topbar-title { font-size: 15px; font-weight: bold; }
+.topbar-user { display: flex; align-items: center; gap: 12px; }
+.user-name { font-size: 13px; }
+
+.page { padding: 10px 14px; max-width: 1200px; margin: 0 auto; }
+.page-title { font-size: 15px; margin: 0 0 8px; }
+
+/* ---------- layout ---------- */
+
+.layout {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+}
+
+@media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+}
+
+.card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+}
+
+.card h2 {
+    font-size: 13px;
+    text-align: center;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 4px;
+    margin-bottom: 8px;
+}
+
+/* ---------- fields ---------- */
+
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.row:last-child { margin-bottom: 0; }
+
+.field { display: flex; flex-direction: column; gap: 2px; }
+.field.grow { flex: 1 1 auto; }
+.field label { font-size: 12px; color: var(--muted); }
+
+.input {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-family: inherit;
+    font-size: 14px;
+    background: #fff;
+    color: var(--text);
+    min-width: 130px;
+}
+
+.input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+.input-sm { min-width: 80px; }
+
+/* Boxes sized to what goes in them, in ch — one character of the current font —
+   so the bar carries no dead space and the eye can tell the fields apart by
+   shape. min-width: 0 is needed to override the .input default above.
+
+   box-sizing is border-box globally, so a bare width in ch would have to pay for
+   the padding and border out of the text's own space and the first character
+   gets clipped. --chrome adds it back; a <select> also has to house its arrow. */
+:root {
+    --field-chrome: 20px;   /* 8px padding each side + 1px border each side */
+    --select-arrow: 24px;
+}
+
+.input-fit    { min-width: 0; }
+.input-date   { min-width: 0; width: calc(9ch  + var(--field-chrome)); }   /* dd/MM/yy */
+.input-client { min-width: 0; width: calc(12ch + var(--field-chrome)); }   /* 9-digit ת.ז / ח.פ */
+.input-year   { min-width: 0; width: calc(5ch  + var(--field-chrome) + var(--select-arrow)); }
+
+/* Narrower padding of its own, so it pays for less chrome. */
+.input-num    { min-width: 0; width: calc(10ch + 14px); text-align: left; padding: 2px 6px; }
+
+.readonly-value {
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 4px 8px;
+    background: #f7f9fc;
+    min-height: 27px;
+    min-width: 130px;
+}
+
+/* Result boxes: fixed and narrow - "לא זכאי להנחה" is the longest thing in them. */
+.result-box { min-width: 0; width: 14ch; text-align: center; }
+
+.rate { font-weight: bold; font-size: 16px; }
+.rate-ok { color: var(--success); }
+.rate-none { color: var(--danger); }
+
+.muted { color: var(--muted); font-size: 12px; margin: 4px 0; }
+.source-note { margin-top: 0; }
+
+/* ---------- buttons ---------- */
+
+.btn {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 5px 14px;
+    font-family: inherit;
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.btn:hover:not(:disabled) { background: #eef2f9; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: bold;
+}
+
+.btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
+
+.btn-block { display: block; width: 100%; padding: 7px; }
+.calc-btn { margin-bottom: 10px; }
+.btn-ghost { min-width: 38px; font-weight: bold; }
+
+.btn-plain {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,.6);
+    color: #fff;
+    padding: 4px 12px;
+}
+
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.inline-warn { color: var(--warn); font-weight: bold; font-size: 13px; }
+
+/* ---------- family grid ---------- */
+
+.grid { border-collapse: collapse; width: 100%; margin-bottom: 8px; }
+
+.grid th, .grid td {
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    text-align: right;
+    font-size: 13px;
+}
+
+.grid th { background: var(--primary); color: #fff; font-weight: normal; }
+.grid tbody tr:nth-child(even) { background: var(--bg); }
+
+/* ---------- calculation parameters ---------- */
+
+.sub-h { font-size: 13px; margin: 10px 0 4px; }
+
+.params {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 2px 12px;
+    font-size: 13px;
+    margin-bottom: 8px;
+}
+
+.params span { color: var(--muted); }
+
+.grid .num { text-align: left; direction: ltr; white-space: nowrap; }
+.grid .formula { color: var(--muted); font-size: 12px; }
+.grid tfoot th { background: #eef2f9; color: var(--text); font-weight: bold; }
+.grid tr.row-muted td { color: var(--muted); }
+
+/* ---------- documents ---------- */
+
+.check { display: flex; align-items: center; gap: 8px; padding: 3px 2px; font-size: 13px; }
+.check input { width: 16px; height: 16px; }
+.check-all { font-weight: bold; color: var(--primary); border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+
+/* ---------- alerts ---------- */
+
+.alert { border-radius: 4px; padding: 6px 12px; margin-bottom: 8px; font-size: 13px; border: 1px solid; }
+.alert-error { background: #fdecea; border-color: #f5c6c2; color: var(--danger); }
+.alert-warn  { background: #fdf5e6; border-color: #f3ddb3; color: var(--warn); }
+.alert-ok    { background: #eafaf1; border-color: #bfe8d0; color: var(--success); }
+
+/* ---------- modal ---------- */
+
+.modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.35);
+    z-index: 10;
+}
+
+.modal {
+    position: fixed;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--card);
+    border-radius: 6px;
+    padding: 20px 24px;
+    min-width: 320px;
+    max-width: 90vw;
+    z-index: 11;
+    box-shadow: 0 8px 30px rgba(0,0,0,.25);
+}
+
+/* ---------- login ---------- */
+
+.login-wrap { display: flex; justify-content: center; padding-top: 8vh; }
+.login-card { width: 360px; max-width: 92vw; }
+.login-title { font-size: 17px; text-align: center; margin-bottom: 20px; }
+.login-card .field { margin-bottom: 14px; }
+.login-card .input { width: 100%; }
+
+/* ---------- validation ---------- */
+
+.valid.modified:not([type=checkbox]) { outline: 1px solid var(--success); }
+.invalid { outline: 1px solid var(--danger); }
+.validation-message { color: var(--danger); font-size: 12px; }
+
+/* ---------- print ---------- */
+
+/* ---------- the printed document ----------
+   Built as its own block rather than by restyling the entry form: the form is
+   laid out for typing, and the document has to account for parameters the form
+   never shows. Off screen, and the only thing that prints. */
+
+.print-only { display: none; }
+
+.doc-title { font-size: 17px; text-align: center; margin: 0 0 4px; }
+.doc-h2    { font-size: 13px; margin: 14px 0 4px; border-bottom: 1px solid #000; }
+
+.doc-kv, .doc-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.doc-kv td, .doc-kv th { padding: 2px 4px; text-align: right; vertical-align: top; }
+.doc-kv th { font-weight: normal; color: #333; width: 15%; white-space: nowrap; }
+.doc-kv td { width: 35%; }
+
+.doc-table th, .doc-table td { border: 1px solid #666; padding: 2px 4px; text-align: right; }
+.doc-table thead th, .doc-table tfoot th { background: #eee; }
+.doc-strong th, .doc-strong td { font-weight: bold; }
+.doc-muted td { color: #777; }
+
+.doc-note { font-size: 10px; color: #333; margin: 4px 0 0; }
+.doc-list { font-size: 11px; margin: 4px 20px 0 0; }
+
+.doc-sign { display: flex; gap: 40px; margin-top: 28px; font-size: 11px; }
+.doc-sign > div { flex: 1; }
+.doc-line { display: block; border-bottom: 1px solid #000; height: 22px; margin-bottom: 2px; }
+
+@media print {
+    /* Everything that is not the document goes, the entry form included. */
+    .topbar, .no-print, .btn, .modal-backdrop, .modal, .layout, .alert {
+        display: none !important;
+    }
+
+    body { background: #fff; margin: 0; }
+
+    .print-only { display: block; }
+
+    .doc { color: #000; font-size: 11px; }
+    .doc-table, .doc-kv { break-inside: auto; }
+    .doc-table tr { break-inside: avoid; }
+    .doc-sign { break-inside: avoid; }
+
+    @page { size: A4 portrait; margin: 12mm; }
+}
+
+/* ---------- blazor error bar ---------- */
+
+#blazor-error-ui {
+    background: #ffe9c2;
+    bottom: 0;
+    display: none;
+    left: 0;
+    padding: 10px 16px;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    cursor: pointer;
+    position: absolute;
+    left: 12px;
+    top: 8px;
+}

@@ -1,0 +1,1058 @@
+﻿using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.SqlClient;
+using MunicipalDiscountWeb.Classes;
+
+namespace MunicipalDiscountWeb.Setup;
+
+/// <summary>
+/// The install itself, one step at a time, with nothing of the UI in it: the
+/// form hands over an <see cref="InstallOptions"/> and receives progress lines.
+///
+/// Every step is written so it can run a second time on a machine that is
+/// already installed — folders are created only when missing, the service is
+/// reconfigured rather than duplicated, the firewall rule is replaced. An
+/// install that cannot be repeated is one nobody dares to fix.
+/// </summary>
+public class Installer
+{
+    private readonly Action<string> _log;
+    private readonly Action<string> _step;
+
+    public Installer(Action<string> log, Action<string> step)
+    {
+        _log = log;
+        _step = step;
+    }
+
+    public void Run(InstallOptions o)
+    {
+        CheckRuntime(o);
+
+        // Read before the settings file is replaced, and decrypt here: from this
+        // point on the install behaves as if the password had been typed.
+        if (o.UseExistingPassword)
+        {
+            o.SqlPassword = ReadExistingPassword(o.TargetFolder);
+            _log("הסיסמה נלקחה מקובץ ההגדרות הקיים");
+        }
+
+        StopService(o.ServiceName);
+        CopyApplication(o);
+        CreateRegistryFolder(o);
+        WriteAppSettings(o);
+        TestDatabase(o);
+        WriteParameters(o);
+        InstallService(o);
+        OpenFirewallPort(o);
+        StartService(o.ServiceName);
+        VerifySite(o);
+        CreateWebShortcuts(o);
+
+        if (o.InstallDesktop) InstallDesktopApp(o);
+        if (o.InstallYbd) InstallYbdApp(o);
+        if (o.InstallYbd && o.CreateYbdTasks) CreateYbdTasks(o);
+
+        RecordInstalledVersion(o);
+
+        _step("ההתקנה הושלמה");
+        _log("");
+        _log($"כתובת לעובדים:  {SiteAddress(o)}");
+        _log($"קיצור דרך לעובדים:  {WorkerShortcutPath(o)}");
+    }
+
+    public const string WebShortcutName = "בדיקת זכאות להנחה";
+
+    /// <summary>
+    /// By machine name, not localhost: the same address has to work from a
+    /// worker's browser, and the shortcut file is copied to them as it is.
+    /// </summary>
+    public static string SiteAddress(InstallOptions o) =>
+        $"http://{Environment.MachineName}:{o.Port}/";
+
+    /// <summary>Beside the install folder, not inside it — a reinstall replaces the app folder's files.</summary>
+    public static string WorkerShortcutPath(InstallOptions o) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(o.TargetFolder).TrimEnd('\\'))
+                     ?? o.TargetFolder,
+                     WebShortcutName + ".url");
+
+    // ── 1. runtime ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The published apps are framework-dependent: the web app needs the
+    /// ASP.NET Core runtime, the desktop app the Windows Desktop runtime.
+    /// Checked first: without them the service registers happily and then
+    /// refuses to start, which is a far more confusing failure.
+    ///
+    /// On a clean machine there may be no dotnet.exe at all - that is the
+    /// same answer as "not installed", not a crash.
+    /// </summary>
+    private void CheckRuntime(InstallOptions o)
+    {
+        _step("בדיקת דרישות");
+
+        string output;
+        try
+        {
+            (_, output) = Run("dotnet", "--list-runtimes");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            output = "";
+        }
+
+        var missing = new List<string>();
+
+        if (!output.Contains("Microsoft.AspNetCore.App 8."))
+            missing.Add("ASP.NET Core Runtime 8");
+
+        bool needsDesktopRuntime = o.InstallDesktop || o.InstallYbd;
+
+        if (needsDesktopRuntime && !output.Contains("Microsoft.WindowsDesktop.App 8."))
+            missing.Add(".NET Desktop Runtime 8 (לאפליקציות שולחן העבודה)");
+
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "חסר במחשב זה:\n  " + string.Join("\n  ", missing) + "\n\n" +
+                "להורדה: https://dotnet.microsoft.com/download/dotnet/8.0\n" +
+                "(ASP.NET Core Runtime — Hosting Bundle; .NET Desktop Runtime — x64)\n" +
+                "יש להתקין ולהריץ את ההתקנה שוב.");
+        }
+
+        _log("ASP.NET Core Runtime 8 — נמצא");
+        if (needsDesktopRuntime) _log(".NET Desktop Runtime 8 — נמצא");
+    }
+
+    /// <summary>
+    /// The password out of an appsettings.json already on this machine. DPAPI is
+    /// machine-bound, so a file copied from elsewhere cannot be read here - and
+    /// that is exactly what this reports.
+    /// </summary>
+    public static string ReadExistingPassword(string folder)
+    {
+        string path = Path.Combine(folder, "appsettings.json");
+
+        if (!File.Exists(path))
+        {
+            throw new InvalidOperationException(
+                $"לא נמצא קובץ הגדרות קיים:\n{path}\n\nיש להזין סיסמה.");
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+
+        if (!doc.RootElement.TryGetProperty("ConnectionString", out var section) ||
+            !section.TryGetProperty("EncryptedPassword", out var encrypted) ||
+            string.IsNullOrWhiteSpace(encrypted.GetString()))
+        {
+            throw new InvalidOperationException(
+                "בקובץ ההגדרות הקיים אין סיסמה שמורה. יש להזין סיסמה.");
+        }
+
+        try
+        {
+            return SecretProtector.Decrypt(encrypted.GetString()!);
+        }
+        catch (Exception)
+        {
+            throw new InvalidOperationException(
+                "הסיסמה השמורה הוצפנה במחשב אחר ולא ניתן לקרוא אותה כאן.\n" +
+                "יש להזין את הסיסמה.");
+        }
+    }
+
+    // ── 2. the application files ──────────────────────────────────────────
+
+    private void CopyApplication(InstallOptions o)
+    {
+        _step("העתקת קבצי האפליקציה");
+
+        if (!Directory.Exists(o.SourceFolder))
+            throw new InvalidOperationException($"תיקיית המקור לא נמצאה:\n{o.SourceFolder}");
+
+        string exe = Path.Combine(o.SourceFolder, "MunicipalDiscountWeb.exe");
+        if (!File.Exists(exe))
+        {
+            throw new InvalidOperationException(
+                "בתיקיית המקור אין MunicipalDiscountWeb.exe.\n" +
+                "יש לבחור את התיקייה שנוצרה על ידי dotnet publish.");
+        }
+
+        if (SameFolder(o.SourceFolder, o.TargetFolder))
+        {
+            _log("המקור והיעד זהים — לא הועתק דבר");
+            return;
+        }
+
+        // Kept before the copy, not after: the published folder carries its own
+        // appsettings.json, and once it lands here the working one is gone.
+        string settings = Path.Combine(o.TargetFolder, "appsettings.json");
+        if (File.Exists(settings))
+        {
+            File.Copy(settings, settings + ".bak", overwrite: true);
+            _log("קובץ ההגדרות הקודם נשמר כ-appsettings.json.bak");
+        }
+
+        int copied = CopyFolder(o.SourceFolder, o.TargetFolder);
+        _log($"הועתקו {copied} קבצים אל {o.TargetFolder}");
+    }
+
+    /// <summary>
+    /// Publishing straight into the install folder is normal, and then there is
+    /// nothing to copy. Copying a file onto itself fails with "used by another
+    /// process", which says nothing about what actually happened.
+    /// </summary>
+    private static bool SameFolder(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd('\\'),
+                      Path.GetFullPath(b).TrimEnd('\\'),
+                      StringComparison.OrdinalIgnoreCase);
+
+    private static int CopyFolder(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        int copied = 0;
+
+        foreach (string file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+            copied++;
+        }
+
+        foreach (string dir in Directory.GetDirectories(source))
+            copied += CopyFolder(dir, Path.Combine(target, Path.GetFileName(dir)));
+
+        return copied;
+    }
+
+    // ── 3. the protected folder for the registry workbook ─────────────────
+
+    /// <summary>
+    /// Creates the folder the population-registry workbook lives in and takes
+    /// away inherited access: this is מרשם אוכלוסין data, and "everyone who can
+    /// read C:\" is not who should be able to open it.
+    ///
+    /// Left with access: SYSTEM (the service runs as it and must read the file)
+    /// and the administrators. One further account may be named — the person who
+    /// replaces the file each time a new export arrives — and gets read only.
+    /// </summary>
+    private void CreateRegistryFolder(InstallOptions o)
+    {
+        _step("יצירת תיקייה מאובטחת לקובץ רישום אוכלוסין");
+
+        bool existed = Directory.Exists(o.RegistryFolder);
+        Directory.CreateDirectory(o.RegistryFolder);
+        _log(existed ? $"התיקייה קיימת: {o.RegistryFolder}" : $"נוצרה תיקייה: {o.RegistryFolder}");
+
+        var info = new DirectoryInfo(o.RegistryFolder);
+        var acl = info.GetAccessControl();
+
+        // Inherited permissions are dropped rather than copied — copying them
+        // would keep exactly the access this folder is meant not to have.
+        acl.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+
+        foreach (FileSystemAccessRule existing in
+                 acl.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+        {
+            acl.RemoveAccessRule(existing);
+        }
+
+        AddRule(acl, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                FileSystemRights.FullControl);
+        AddRule(acl, new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                FileSystemRights.FullControl);
+
+        if (!string.IsNullOrWhiteSpace(o.RegistryReaderAccount))
+        {
+            try
+            {
+                var account = new NTAccount(o.RegistryReaderAccount.Trim());
+                account.Translate(typeof(SecurityIdentifier));   // fails early if unknown
+                AddRule(acl, account, FileSystemRights.ReadAndExecute);
+                _log($"הורשאת קריאה: {o.RegistryReaderAccount}");
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"לא נמצא חשבון בשם '{o.RegistryReaderAccount}':\n{ex.Message}\n\n" +
+                    "יש להזין שם משתמש קיים (למשל MACHINE\\User) או להשאיר ריק.");
+            }
+        }
+
+        info.SetAccessControl(acl);
+        _log("הורשאות הוגדרו: SYSTEM ומנהלים בלבד");
+
+        string workbook = Path.Combine(o.RegistryFolder, o.RegistryFileName);
+        _log(File.Exists(workbook)
+            ? $"הקובץ נמצא: {workbook}"
+            : $"שים לב: הקובץ {o.RegistryFileName} עדיין אינו בתיקייה — יש להעתיקו לשם.");
+    }
+
+    private static void AddRule(DirectorySecurity acl, IdentityReference who, FileSystemRights rights)
+    {
+        acl.AddAccessRule(new FileSystemAccessRule(
+            who, rights,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+    }
+
+    // ── 4. appsettings.json ───────────────────────────────────────────────
+
+    /// <summary>
+    /// Writes the settings file next to the published app, with the password
+    /// encrypted HERE — DPAPI at LocalMachine scope, so the value only ever
+    /// works on this machine, which is the whole point of it.
+    ///
+    /// The previous working file was kept as appsettings.json.bak by
+    /// CopyApplication, so a mistyped server name is not the end of an install.
+    /// </summary>
+    private void WriteAppSettings(InstallOptions o)
+    {
+        _step("כתיבת קובץ ההגדרות");
+
+        string path = Path.Combine(o.TargetFolder, "appsettings.json");
+
+        var settings = new JsonObject
+        {
+            ["Urls"] = $"http://0.0.0.0:{o.Port}",
+            ["ConnectionString"] = new JsonObject
+            {
+                ["Server"] = o.SqlServer,
+                ["Database"] = o.SqlDatabase,
+                ["User"] = o.SqlUser,
+                ["EncryptedPassword"] = SecretProtector.Encrypt(o.SqlPassword),
+                ["AdditionalOptions"] = "Encrypt=False;Trust Server Certificate=True",
+            },
+            ["FamilyRegistry"] = new JsonObject
+            {
+                ["Directory"] = o.RegistryFolder,
+                ["FileNamePattern"] = o.RegistryFileName,
+                ["AdultAge"] = 18,
+            },
+            ["Logging"] = new JsonObject
+            {
+                ["LogLevel"] = new JsonObject
+                {
+                    ["Default"] = "Information",
+                    ["Microsoft.AspNetCore"] = "Warning",
+                },
+            },
+            ["AllowedHosts"] = "*",
+        };
+
+        File.WriteAllText(path,
+            settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+        _log($"נכתב: {path}");
+        _log("הסיסמה הוצפנה עבור מחשב זה בלבד");
+    }
+
+    // ── 5. the database ───────────────────────────────────────────────────
+
+    private void TestDatabase(InstallOptions o)
+    {
+        _step("בדיקת חיבור למסד הנתונים");
+
+        int users;
+        try
+        {
+            users = CountUsers(ConnectionString(o));
+        }
+        catch (SqlException ex)
+        {
+            throw new InvalidOperationException(ExplainSqlError(ex, o.SqlServer, o.SqlDatabase));
+        }
+
+        _log($"החיבור הצליח — {users} משתמשים בטבלת tbUsers");
+    }
+
+    /// <summary>Opens the database and counts tbUsers. Nothing is written.</summary>
+    public static int CountUsers(string connectionString)
+    {
+        using var conn = new SqlConnection(connectionString);
+        conn.Open();
+
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM tbUsers", conn);
+        return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
+    }
+
+    /// <summary>
+    /// The SQL Server errors a fresh machine actually produces, each with what
+    /// to do about it. The raw English message stays at the bottom for whoever
+    /// has to dig further.
+    /// </summary>
+    public static string ExplainSqlError(SqlException ex, string server, string database)
+    {
+        string advice = ex.Number switch
+        {
+            4060 =>
+                $"מסד הנתונים '{database}' לא קיים בשרת {server}.\n" +
+                "במחשב חדש יש קודם לשחזר אליו גיבוי (.bak) — ב-SSMS: Databases → Restore Database.",
+            18456 =>
+                "הכניסה נדחתה: שם המשתמש או הסיסמה שגויים,\n" +
+                "או שהשרת מאפשר כניסת Windows בלבד.\n" +
+                "ב-SSMS: מאפייני השרת → Security → SQL Server and Windows Authentication mode,\n" +
+                "להפעיל את המשתמש (Logins → sa → Status → Enabled), ולהפעיל מחדש את שירות SQL Server.",
+            208 =>
+                $"המסד '{database}' קיים אך אין בו טבלת tbUsers — כנראה מסד ריק ולא הגיבוי המשוחזר.",
+            2 or 53 or -1 or 26 or 40 =>
+                $"השרת '{server}' לא נמצא או אינו עונה.\n" +
+                "יש לבדוק ששירות SQL Server פועל ושם השרת נכון\n" +
+                "(מופע ברירת מחדל = שם המחשב בלבד; מופע בשם = מחשב\\מופע).",
+            _ => "החיבור למסד הנתונים נכשל.",
+        };
+
+        return $"{advice}\n\n({ex.Number}) {ex.Message}";
+    }
+
+    // ── the package version ───────────────────────────────────────────────
+
+    /// <summary>
+    /// The package version (YYYY.M.N) — build_install_package.ps1 -Version
+    /// publishes the installer and all three apps with the same number. Null
+    /// for a plain build (1.0.0), which installs as a development build.
+    /// </summary>
+    public static string? PackageVersion
+    {
+        get
+        {
+            var v = typeof(Installer).Assembly.GetName().Version;
+            if (v == null || (v.Major == 1 && v.Minor == 0 && v.Build == 0)) return null;
+            return $"{v.Major}.{v.Minor}.{v.Build}";
+        }
+    }
+
+    public static string PackageVersionDisplay =>
+        PackageVersion == null ? "גרסת פיתוח" : $"גרסה {PackageVersion}";
+
+    /// <summary>
+    /// Records which package this database was last installed with, so a
+    /// municipality's version can be seen without opening the apps (it shows
+    /// in MonicipalYBD's "פרמטרים" too). Upserted, so a re-install updates it.
+    /// A development build records nothing.
+    /// </summary>
+    private void RecordInstalledVersion(InstallOptions o)
+    {
+        _step("רישום גרסת ההתקנה במסד הנתונים");
+
+        if (PackageVersion == null)
+        {
+            _log("גרסת פיתוח — לא נרשמה גרסה");
+            return;
+        }
+
+        try
+        {
+            using var conn = new SqlConnection(ConnectionString(o));
+            conn.Open();
+            SetAppSetting(conn, "InstalledVersion", PackageVersion, "גרסת החבילה שהותקנה לאחרונה");
+            SetAppSetting(conn, "InstalledDate", DateTime.Now.ToString("dd/MM/yyyy HH:mm"), "מועד ההתקנה האחרונה");
+            _log($"נרשמה גרסה {PackageVersion}");
+        }
+        catch (SqlException ex)
+        {
+            // tbGAppSettings is created by MonicipalYBD; on a database it has
+            // never opened the row can't be written yet. Not a failed install.
+            _log($"שים לב: הגרסה לא נרשמה במסד הנתונים ({ex.Message})");
+        }
+    }
+
+    private static void SetAppSetting(SqlConnection conn, string key, string value, string description)
+    {
+        const string sql = @"
+            UPDATE tbGAppSettings
+            SET    [Value] = @value
+            WHERE  [Key]   = @key;
+
+            INSERT INTO tbGAppSettings ([Key], [Value], [Description], [ParametersGroup])
+            SELECT @key, @value, @description, N'הגדרות שונות'
+            WHERE  NOT EXISTS (SELECT 1 FROM tbGAppSettings WHERE [Key] = @key);";
+
+        using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@key", key);
+        cmd.Parameters.AddWithValue("@value", value);
+        cmd.Parameters.AddWithValue("@description", description);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static string ConnectionString(InstallOptions o) =>
+        $"Server={o.SqlServer};Database={o.SqlDatabase};User Id={o.SqlUser};" +
+        $"Password={o.SqlPassword};Encrypt=False;Trust Server Certificate=True";
+
+    /// <summary>
+    /// Records the registry folder in tbMainParameters, which is what the app
+    /// actually reads — appsettings is only its fallback. Written as an update
+    /// or an insert, so an install run twice does not double the rows.
+    /// </summary>
+    private void WriteParameters(InstallOptions o)
+    {
+        _step("עדכון פרמטרים במסד הנתונים");
+
+        using var conn = new SqlConnection(ConnectionString(o));
+        conn.Open();
+
+        SetParameter(conn, "FamilyRegistryDir", o.RegistryFolder,
+            "תיקיית קובץ רישום אוכלוסין");
+        SetParameter(conn, "FamilyRegistryFile", o.RegistryFileName,
+            "שם קובץ רישום אוכלוסין");
+
+        _log("נכתבו FamilyRegistryDir ו-FamilyRegistryFile");
+    }
+
+    private static void SetParameter(SqlConnection conn, string key, string value, string description)
+    {
+        const string sql = @"
+            UPDATE tbMainParameters
+            SET    [Value] = @value
+            WHERE  [Key]   = @key;
+
+            INSERT INTO tbMainParameters ([Key], [Value], [Description])
+            SELECT @key, @value, @description
+            WHERE  NOT EXISTS (SELECT 1 FROM tbMainParameters WHERE [Key] = @key);";
+
+        using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("@key", key);
+        cmd.Parameters.AddWithValue("@value", value);
+        cmd.Parameters.AddWithValue("@description", description);
+        cmd.ExecuteNonQuery();
+    }
+
+    // ── 6. the service ────────────────────────────────────────────────────
+
+    private void StopService(string name)
+    {
+        var (exists, _) = Run("sc.exe", $"query \"{name}\"");
+        if (!exists) return;
+
+        _step("עצירת השירות הקיים");
+        Run("sc.exe", $"stop \"{name}\"");
+
+        // The file copy that follows fails while the exe is still running, and
+        // a service does not stop the instant it is asked to.
+        for (int i = 0; i < 20; i++)
+        {
+            var (_, state) = Run("sc.exe", $"query \"{name}\"");
+            if (state.Contains("STOPPED")) break;
+            Thread.Sleep(500);
+        }
+
+        _log("השירות נעצר");
+    }
+
+    /// <summary>
+    /// Registers the service, or points an existing one at the new folder. The
+    /// service runs as LocalSystem: the registry workbook is on this machine,
+    /// so there is no network hop and no account password to keep alive.
+    /// </summary>
+    private void InstallService(InstallOptions o)
+    {
+        _step("התקנת השירות");
+
+        string exe = Path.Combine(o.TargetFolder, "MunicipalDiscountWeb.exe");
+        var (exists, _) = Run("sc.exe", $"query \"{o.ServiceName}\"");
+
+        if (exists)
+        {
+            Require("sc.exe", $"config \"{o.ServiceName}\" binPath= \"{exe}\" start= auto obj= LocalSystem");
+            _log("השירות הקיים עודכן");
+        }
+        else
+        {
+            Require("sc.exe",
+                $"create \"{o.ServiceName}\" binPath= \"{exe}\" start= auto obj= LocalSystem " +
+                $"DisplayName= \"Municipal Discount Web\"");
+            Run("sc.exe", $"description \"{o.ServiceName}\" \"טופס בדיקת זכאות להנחה - גרסת web\"");
+            _log("השירות נוצר");
+        }
+    }
+
+    private void StartService(string name)
+    {
+        _step("הפעלת השירות");
+        Require("sc.exe", $"start \"{name}\"");
+
+        for (int i = 0; i < 20; i++)
+        {
+            var (_, state) = Run("sc.exe", $"query \"{name}\"");
+            if (state.Contains("RUNNING"))
+            {
+                _log("השירות פועל");
+                return;
+            }
+
+            Thread.Sleep(500);
+        }
+
+        throw new InvalidOperationException(
+            "השירות נרשם אך אינו עולה.\n" +
+            "יש לבדוק ב-Event Viewer → Windows Logs → Application.");
+    }
+
+    // ── 7. firewall ───────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Without this the site answers on the manager's machine and nowhere else.
+    /// The rule is deleted first, so a second install does not leave two of them.
+    /// </summary>
+    private void OpenFirewallPort(InstallOptions o)
+    {
+        _step("פתיחת הפורט בחומת האש");
+
+        string rule = $"MunicipalDiscountWeb {o.Port}";
+        Run("netsh", $"advfirewall firewall delete rule name=\"{rule}\"");
+        Require("netsh",
+            $"advfirewall firewall add rule name=\"{rule}\" dir=in action=allow " +
+            $"protocol=TCP localport={o.Port}");
+
+        _log($"פורט {o.Port} פתוח לכניסה");
+    }
+
+    // ── 8. does it actually answer? ───────────────────────────────────────
+
+    private void VerifySite(InstallOptions o)
+    {
+        _step("בדיקת האתר");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                var response = http.GetAsync($"http://localhost:{o.Port}/").GetAwaiter().GetResult();
+                _log($"האתר עונה (HTTP {(int)response.StatusCode})");
+                return;
+            }
+            catch (Exception) when (attempt < 5)
+            {
+                Thread.Sleep(2000);    // the service is still coming up
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"השירות פועל אך האתר אינו עונה על פורט {o.Port}.\n" +
+            "יש לבדוק ב-Event Viewer → Windows Logs → Application.");
+    }
+
+    // ── 9. browser shortcuts to the site ──────────────────────────────────
+
+    /// <summary>
+    /// A .url file opens the site in whatever browser the machine uses, so the
+    /// address is never typed by hand. One goes on the all-users desktop here;
+    /// an identical one is left beside the install folder, to be copied onto
+    /// each worker's desktop - workers install nothing else.
+    ///
+    /// A failure here does not fail the install: the site is already running.
+    /// </summary>
+    private void CreateWebShortcuts(InstallOptions o)
+    {
+        _step("יצירת קיצורי דרך לאתר");
+
+        string content =
+            "[InternetShortcut]\r\n" +
+            $"URL={SiteAddress(o)}\r\n";
+
+        string desktop = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            WebShortcutName + ".url");
+
+        foreach (var (path, what) in new[]
+                 {
+                     (desktop, "בשולחן העבודה"),
+                     (WorkerShortcutPath(o), "להעתקה למחשבי העובדים"),
+                 })
+        {
+            try
+            {
+                File.WriteAllText(path, content);
+                _log($"נוצר קיצור דרך {what}: {path}");
+            }
+            catch (Exception ex)
+            {
+                _log($"שים לב: קיצור הדרך {what} לא נוצר ({ex.Message})");
+            }
+        }
+    }
+
+    // ── 10. the desktop app, for the manager ──────────────────────────────
+
+    private void InstallDesktopApp(InstallOptions o)
+    {
+        _step("התקנת אפליקציית שולחן העבודה");
+
+        if (!File.Exists(Path.Combine(o.DesktopSourceFolder, "MunicipalDiscount.exe")))
+        {
+            throw new InvalidOperationException(
+                "בתיקיית המקור של אפליקציית שולחן העבודה אין MunicipalDiscount.exe.");
+        }
+
+        if (SameFolder(o.DesktopSourceFolder, o.DesktopTargetFolder))
+        {
+            _log("המקור והיעד זהים — לא הועתק דבר");
+        }
+        else
+        {
+            int copied = CopyFolder(o.DesktopSourceFolder, o.DesktopTargetFolder);
+            _log($"הועתקו {copied} קבצים אל {o.DesktopTargetFolder}");
+        }
+
+        // The desktop app reads the same settings file, and its password must be
+        // encrypted on this machine too - the same value works for both.
+        string source = Path.Combine(o.TargetFolder, "appsettings.json");
+        string destination = Path.Combine(o.DesktopTargetFolder, "appsettings.json");
+
+        if (SameFolder(Path.GetDirectoryName(source)!, Path.GetDirectoryName(destination)!))
+        {
+            _log("קובץ ההגדרות כבר במקומו");
+        }
+        else
+        {
+            try
+            {
+                File.Copy(source, destination, overwrite: true);
+                _log("קובץ ההגדרות הועתק גם לאפליקציית שולחן העבודה");
+            }
+            catch (IOException ex)
+            {
+                // The desktop app is open, most likely. Everything else is done
+                // by now, so this is reported rather than thrown.
+                _log($"שים לב: קובץ ההגדרות לא הועתק ({ex.Message.Trim()})");
+                _log("יש לסגור את אפליקציית שולחן העבודה ולהריץ שוב, או להעתיק ידנית.");
+            }
+        }
+
+        CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"),
+                       "ניהול הנחות");
+    }
+
+    /// <summary>
+    /// A shortcut on the all-users desktop. Done through WScript.Shell because
+    /// a .lnk is a COM object and writing one by hand is not worth the code.
+    /// A failure here does not fail the install — the app is already in place.
+    /// </summary>
+    private void CreateShortcut(string targetExe, string name)
+    {
+        try
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
+            string linkPath = Path.Combine(desktop, name + ".lnk");
+
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+            {
+                _log("שים לב: לא ניתן היה ליצור קיצור דרך בשולחן העבודה");
+                return;
+            }
+
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic link = shell.CreateShortcut(linkPath);
+            link.TargetPath = targetExe;
+            link.WorkingDirectory = Path.GetDirectoryName(targetExe);
+            link.Description = name;
+            link.Save();
+
+            _log($"נוצר קיצור דרך: {linkPath}");
+        }
+        catch (Exception ex)
+        {
+            _log($"שים לב: קיצור הדרך לא נוצר ({ex.Message})");
+        }
+    }
+
+    // ── 11. the collection app (MonicipalYBD) ─────────────────────────────
+
+    /// <summary>
+    /// MonicipalYBD shares the database but not the settings file: its
+    /// appsettings.json carries ReportsBaseFolder as well, and its password is
+    /// encrypted with its own entropy. So the copied file is edited in place -
+    /// the connection block replaced, every other key kept.
+    ///
+    /// Three of its settings in tbGAppSettings are paths on whichever machine
+    /// last saved them (the Python exe, its scripts, the asset-kinds JSON); a
+    /// restored database brings the development machine's. They are pointed at
+    /// this install.
+    /// </summary>
+    private void InstallYbdApp(InstallOptions o)
+    {
+        _step("התקנת אפליקציית הגביה (MonicipalYBD)");
+
+        const string exeName = "MonicipalYBD.exe";
+
+        if (!File.Exists(Path.Combine(o.YbdSourceFolder, exeName)))
+            throw new InvalidOperationException($"בתיקיית המקור של אפליקציית הגביה אין {exeName}.");
+
+        string settingsPath = Path.Combine(o.YbdTargetFolder, "appsettings.json");
+
+        if (SameFolder(o.YbdSourceFolder, o.YbdTargetFolder))
+        {
+            _log("המקור והיעד זהים — לא הועתק דבר");
+        }
+        else
+        {
+            if (File.Exists(settingsPath))
+            {
+                File.Copy(settingsPath, settingsPath + ".bak", overwrite: true);
+                _log("קובץ ההגדרות הקודם נשמר כ-appsettings.json.bak");
+            }
+
+            try
+            {
+                int copied = CopyFolder(o.YbdSourceFolder, o.YbdTargetFolder);
+                _log($"הועתקו {copied} קבצים אל {o.YbdTargetFolder}");
+            }
+            catch (IOException ex)
+            {
+                throw new InvalidOperationException(
+                    $"ההעתקה נכשלה — ייתכן שאפליקציית הגביה פתוחה. יש לסגור אותה ולהריץ שוב.\n\n{ex.Message}");
+            }
+        }
+
+        // The connection block, with the password encrypted for THIS machine
+        // under MonicipalYBD's own entropy. Every other key stays as shipped.
+        JsonObject settings = File.Exists(settingsPath)
+            ? JsonNode.Parse(File.ReadAllText(settingsPath)) as JsonObject ?? new JsonObject()
+            : new JsonObject();
+
+        settings["ConnectionString"] = new JsonObject
+        {
+            ["Server"] = o.SqlServer,
+            ["Database"] = o.SqlDatabase,
+            ["User"] = o.SqlUser,
+            ["EncryptedPassword"] = MonicipalYBD.Classes.Security.SecretProtector.Encrypt(o.SqlPassword),
+            ["AdditionalOptions"] = "Encrypt=False;Trust Server Certificate=True",
+        };
+
+        File.WriteAllText(settingsPath,
+            settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        _log($"נכתב: {settingsPath}");
+
+        UpdateYbdPaths(o);
+
+        CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
+    }
+
+    private void UpdateYbdPaths(InstallOptions o)
+    {
+        string scripts = Path.Combine(o.YbdTargetFolder, "PythonScripts", "PythonScripts", "Scripts") + "\\";
+        string assetKinds = Path.Combine(o.YbdTargetFolder, "AssetsKind 3.json");
+
+        using var conn = new SqlConnection(ConnectionString(o));
+        conn.Open();
+
+        SetYbdSetting(conn, "PythonScriptsDir", scripts);
+        SetYbdSetting(conn, "AssetsKindJsonPath", assetKinds);
+
+        string? python = FindPython();
+        if (python is not null)
+        {
+            SetYbdSetting(conn, "PythonExePath", python);
+        }
+        else
+        {
+            _log("שים לב: Python לא נמצא במחשב זה.");
+            _log("  כפתורי העיבוד והייבוא באפליקציית הגביה צריכים אותו (pandas, openpyxl, pyodbc).");
+            _log("  לאחר התקנת Python יש להריץ את ההתקנה שוב, או לעדכן את PythonExePath בפרמטרים של האפליקציה.");
+        }
+    }
+
+    /// <summary>
+    /// Only UPDATE: MonicipalYBD seeds its own rows on first start, with
+    /// defaults that already point beside its exe - so a missing row is fine.
+    /// </summary>
+    private void SetYbdSetting(SqlConnection conn, string key, string value)
+    {
+        using var cmd = new SqlCommand(
+            "UPDATE tbGAppSettings SET [Value] = @value WHERE [Key] = @key", conn);
+        cmd.Parameters.AddWithValue("@key", key);
+        cmd.Parameters.AddWithValue("@value", value);
+
+        int rows = cmd.ExecuteNonQuery();
+        _log(rows > 0 ? $"{key} = {value}" : $"{key} — אין שורה, האפליקציה תיצור אותה בהפעלה הראשונה");
+    }
+
+    /// <summary>
+    /// The real python.exe, via the py launcher first and then PATH. The
+    /// "python" Windows puts in WindowsApps is a Store shortcut, not Python,
+    /// and is refused.
+    /// </summary>
+    private static string? FindPython()
+    {
+        foreach (var (exe, args) in new[]
+                 {
+                     ("py", "-3 -c \"import sys; print(sys.executable)\""),
+                     ("python", "-c \"import sys; print(sys.executable)\""),
+                 })
+        {
+            try
+            {
+                var (ok, output) = Run(exe, args);
+                string path = output.Trim().Split('\n')[0].Trim();
+
+                if (ok && File.Exists(path) &&
+                    !path.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase))
+                {
+                    return path;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // not installed under this name
+            }
+        }
+
+        return null;
+    }
+
+    // ── 12. the collection app's scheduled tasks ──────────────────────────
+
+    /// <summary>
+    /// The four nightly runs, at the times they had on the development machine
+    /// (registered there through the app's תיזמון משימות screen).
+    ///
+    /// Names keep the "MonicipalYBD - " prefix: that is how the app's own
+    /// תיזמון משימות screen finds them.
+    /// </summary>
+    private static readonly (string Name, string Flag, string Time)[] YbdTasks =
+    {
+        ("MonicipalYBD - Daily Reports",               "--generate-lists",           "18:40"),
+        ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "19:00"),
+        ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "20:00"),
+        ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "21:00"),
+    };
+
+    /// <summary>
+    /// Registered through the Task Scheduler's own COM interface rather than
+    /// schtasks.exe, so the account's password is handed to Windows directly
+    /// and never appears on a command line.
+    ///
+    /// Logon type "password" = run whether the user is logged on or not.
+    /// Re-registering replaces a task of the same name; nothing is duplicated.
+    /// </summary>
+    private void CreateYbdTasks(InstallOptions o)
+    {
+        _step("יצירת משימות מתוזמנות לאפליקציית הגביה");
+
+        const int CreateOrUpdate = 6;       // TASK_CREATE_OR_UPDATE
+        const int LogonPassword = 1;        // TASK_LOGON_PASSWORD
+
+        string exe = Path.Combine(o.YbdTargetFolder, "MonicipalYBD.exe");
+
+        Type? schedulerType = Type.GetTypeFromProgID("Schedule.Service");
+        if (schedulerType is null)
+            throw new InvalidOperationException("שירות מתזמן המשימות של Windows אינו זמין.");
+
+        dynamic scheduler = Activator.CreateInstance(schedulerType)!;
+        scheduler.Connect();
+        dynamic root = scheduler.GetFolder("\\");
+
+        foreach (var (name, flag, time) in YbdTasks)
+        {
+            string xml = YbdTaskXml(exe, flag, time, o.TaskAccount);
+
+            try
+            {
+                root.RegisterTask(name, xml, CreateOrUpdate,
+                                  o.TaskAccount, o.TaskPassword, LogonPassword, Type.Missing);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"המשימה '{name}' לא נוצרה.\n" +
+                    "הסיבה הנפוצה: שם משתמש או סיסמה של Windows שגויים.\n\n" + ex.Message);
+            }
+
+            _log($"{time}  {name}");
+        }
+
+        _log($"המשימות ירוצו תחת {o.TaskAccount}, גם כשאיש אינו מחובר");
+    }
+
+    private static string YbdTaskXml(string exe, string flag, string time, string account)
+    {
+        static string Esc(string s) => System.Security.SecurityElement.Escape(s) ?? "";
+
+        // Today's date at the task's time: the first run is tonight, or
+        // tomorrow if that time has passed. StartWhenAvailable catches up a run
+        // missed while the machine was off.
+        string start = $"{DateTime.Today:yyyy-MM-dd}T{time}:00";
+
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <RegistrationInfo>
+                <Description>{Esc(flag)}</Description>
+              </RegistrationInfo>
+              <Triggers>
+                <CalendarTrigger>
+                  <StartBoundary>{start}</StartBoundary>
+                  <Enabled>true</Enabled>
+                  <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+                </CalendarTrigger>
+              </Triggers>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>{Esc(account)}</UserId>
+                  <LogonType>Password</LogonType>
+                  <RunLevel>HighestAvailable</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <AllowHardTerminate>true</AllowHardTerminate>
+                <StartWhenAvailable>true</StartWhenAvailable>
+                <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+                <AllowStartOnDemand>true</AllowStartOnDemand>
+                <Enabled>true</Enabled>
+                <Hidden>false</Hidden>
+                <RunOnlyIfIdle>false</RunOnlyIfIdle>
+                <WakeToRun>false</WakeToRun>
+                <ExecutionTimeLimit>PT72H</ExecutionTimeLimit>
+                <Priority>7</Priority>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>{Esc(exe)}</Command>
+                  <Arguments>{Esc(flag)}</Arguments>
+                  <WorkingDirectory>{Esc(Path.GetDirectoryName(exe)!)}</WorkingDirectory>
+                </Exec>
+              </Actions>
+            </Task>
+            """;
+    }
+
+    // ── running the Windows tools ─────────────────────────────────────────
+
+    private static (bool Ok, string Output) Run(string fileName, string arguments)
+    {
+        var psi = new ProcessStartInfo(fileName, arguments)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        using var process = Process.Start(psi);
+        if (process is null) return (false, "");
+
+        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+
+        return (process.ExitCode == 0, output);
+    }
+
+    /// <summary>Same, but a failure stops the install and says what failed.</summary>
+    private void Require(string fileName, string arguments)
+    {
+        var (ok, output) = Run(fileName, arguments);
+        if (ok) return;
+
+        throw new InvalidOperationException(
+            $"הפקודה נכשלה:\n{fileName} {arguments}\n\n{output.Trim()}");
+    }
+}

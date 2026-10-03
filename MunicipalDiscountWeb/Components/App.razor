@@ -1,0 +1,35 @@
+﻿@* Hebrew RTL shell — dir="rtl" here is what flips the whole app's layout. *@
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="stylesheet" href="@Versioned("app.css")" />
+    <link rel="stylesheet" href="MunicipalDiscountWeb.styles.css" />
+    <HeadOutlet />
+</head>
+
+<body>
+    <Routes />
+    <script src="_framework/blazor.web.js"></script>
+    <script src="@Versioned("app.js")"></script>
+</body>
+
+</html>
+
+@code {
+    /// <summary>
+    /// "app.js?v=<file time>": the browser keeps a saved copy of app.js and app.css
+    /// and would go on running the old one after an update - on every worker's
+    /// machine. The version changes whenever the file does, so each update is
+    /// fetched fresh and nobody has to press Ctrl+F5.
+    /// </summary>
+    private string Versioned(string path)
+    {
+        var file = Env.WebRootFileProvider.GetFileInfo(path);
+        return file.Exists ? $"{path}?v={file.LastModified.UtcTicks}" : path;
+    }
+}

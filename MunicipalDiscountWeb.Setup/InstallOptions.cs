@@ -1,0 +1,60 @@
+﻿namespace MunicipalDiscountWeb.Setup;
+
+/// <summary>
+/// Everything the operator typed on the form, handed to <see cref="Installer"/>
+/// as one object so the install steps never read the UI.
+/// </summary>
+public class InstallOptions
+{
+    // ── where the published app comes from, and where it goes ──
+    public string SourceFolder { get; set; } = "";
+    public string TargetFolder { get; set; } = "";
+
+    // ── the protected folder for the population-registry workbook ──
+    public string RegistryFolder { get; set; } = "";
+    public string RegistryFileName { get; set; } = "";
+
+    /// <summary>
+    /// A Windows account that may read the registry folder besides the
+    /// administrators — the worker who replaces the file. Empty for none.
+    /// </summary>
+    public string RegistryReaderAccount { get; set; } = "";
+
+    // ── the database ──
+    public string SqlServer { get; set; } = "";
+    public string SqlDatabase { get; set; } = "";
+    public string SqlUser { get; set; } = "";
+    public string SqlPassword { get; set; } = "";
+
+    /// <summary>
+    /// Take the password from the appsettings.json already in the install folder
+    /// instead of typing it again. It is stored encrypted for THIS machine, so
+    /// this only works when the app was installed here before - a first install,
+    /// or a move to another machine, has to be given the password.
+    /// </summary>
+    public bool UseExistingPassword { get; set; }
+
+    // ── the service ──
+    public string ServiceName { get; set; } = "MunicipalDiscountWeb";
+    public int Port { get; set; } = 5000;
+
+    // ── the desktop app, for the manager's own machine ──
+    public bool InstallDesktop { get; set; }
+    public string DesktopSourceFolder { get; set; } = "";
+    public string DesktopTargetFolder { get; set; } = "";
+
+    // ── the collection app (MonicipalYBD), same database ──
+    public bool InstallYbd { get; set; }
+    public string YbdSourceFolder { get; set; } = "";
+    public string YbdTargetFolder { get; set; } = "";
+
+    // ── its scheduled tasks (daily reports and the three imports) ──
+    public bool CreateYbdTasks { get; set; }
+
+    /// <summary>
+    /// The Windows account the tasks run as. They run whether or not anyone
+    /// is logged on, so Windows needs this account's password once, to store.
+    /// </summary>
+    public string TaskAccount { get; set; } = "";
+    public string TaskPassword { get; set; } = "";
+}

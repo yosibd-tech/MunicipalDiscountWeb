@@ -1,0 +1,279 @@
+﻿# MunicipalDiscountWeb — התקנה והפעלה
+
+גרסת web של טופס "בדיקת זכאות להנחה — מבחן הכנסה".
+רץ על מחשב המנהל (יחד עם SQL Server), העובדים ניגשים מהדפדפן בלבד.
+
+> **קובץ רישום אוכלוסין — כך הוחלט (ספטמבר 2026):** הקובץ `YOSSI-APP-DATA.xlsx`
+> יושב ב**תיקייה מאובטחת בתוך תיקייה משותפת** בשרת, והאפליקציה קוראת אותו
+> כקובץ רגיל בנתיב UNC (`RegistrySource = disk`, ברירת המחדל). מסד הנתונים הוא
+> SQL Server Standard.
+>
+> קריאה מ-SharePoint/OneDrive (`RegistrySource = graph`,
+> [docs/Entra_RegistryReader_Access.md](docs/Entra_RegistryReader_Access.md))
+> **אינה בשימוש** — מתועדת למקרה שההחלטה תשתנה.
+
+---
+
+## 0. התקנה במחשב חדש — עם תוכנת ההתקנה (הדרך הרגילה)
+
+תוכנת התקנה אחת לשרת (מחשב המנהל) מתקינה את **שלוש** האפליקציות: אתר ה-web
+(תמיד), אפליקציית ההנחות לשולחן העבודה ואפליקציית הגביה MonicipalYBD
+(שתיהן מסומנות מראש, אפשר לבטל). במחשבי העובדים לא מתקינים דבר.
+
+הסעיפים 1–7 שלמטה הם הדרך הידנית לאתר בלבד, למקרה שתוכנת ההתקנה נכשלת.
+
+### א. במחשב הפיתוח — הכנת החבילה
+
+1. **בניית החבילה:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\Users\User\source\repos\MunicipalDiscountWeb\build_install_package.ps1
+   ```
+   נוצרת התיקייה `C:\MunicipalDiscountWeb\InstallPackage`:
+   `Setup\` (תוכנת ההתקנה — רצה גם במחשב בלי .NET), `app\` (אתר ה-web),
+   `desktop\` (אפליקציית ההנחות), `ybd\` (אפליקציית הגביה + סקריפטי ה-Python שלה),
+   `SETUP.md`.
+   אחרי כל שינוי קוד — להריץ שוב ולהתקין שוב על השרת (ראו למטה).
+2. **גיבוי מסד הנתונים** — ב-SSMS: `MunicipalDiscount` → Tasks → Back Up →
+   Backup type: Full, סימון **Copy-only backup**, יעד: קובץ `.bak`.
+   המסד משותף גם ל-MonicipalYBD — הגיבוי כולל את שתיהן.
+3. **קובץ רישום אוכלוסין** `YOSSI-APP-DATA.xlsx`.
+4. להעתיק את שלושתם (תיקיית החבילה, קובץ ה-`.bak`, קובץ הרישום) לדיסק און קי.
+
+### ב. במחשב החדש — לפי הסדר
+
+1. **SQL Server** — גרסה **2022 ומעלה** (מסד הפיתוח הוא 2022; גיבוי לא משוחזר
+   לגרסה ישנה יותר). בזמן ההתקנה:
+   - Authentication Mode: **Mixed Mode**, ולהגדיר סיסמה ל-`sa`.
+   - מומלץ להתקין גם SSMS.
+2. **שחזור המסד** — ב-SSMS: Databases → Restore Database → Device → קובץ ה-`.bak`.
+   שם המסד: `MunicipalDiscount`.
+3. **.NET** — מ-https://dotnet.microsoft.com/download/dotnet/8.0 :
+   - **ASP.NET Core Runtime 8 — Hosting Bundle** (חובה, לאתר).
+   - **.NET Desktop Runtime 8 — x64** (לאפליקציית ההנחות ולאפליקציית הגביה).
+4. **Python** (לכפתורי העיבוד והייבוא של שתי אפליקציות שולחן העבודה; האתר לא צריך):
+   - Python 3 מ-python.org — בהתקנה לסמן **Add python.exe to PATH**.
+   - הספריות: `py -m pip install pandas openpyxl pyodbc xlrd`
+   - **ODBC Driver 17 for SQL Server** מאתר Microsoft (הסקריפטים מתחברים דרכו).
+   אפשר גם אחרי ההתקנה — ואז להריץ את תוכנת ההתקנה שוב, כדי שתרשום את נתיב ה-Python.
+5. **הרצת** `InstallPackage\Setup\MunicipalDiscountWeb.Setup.exe` (מבקש הרשאות מנהל).
+   תיקיות המקור (`app`, `desktop`, `ybd`) ושרת ה-SQL ממולאים לבד. להזין סיסמת `sa`,
+   ללחוץ **בדוק חיבור**, ואז **התקן**.
+   ההתקנה: בודקת .NET → מעתיקה → יוצרת תיקייה מאובטחת לקובץ הרישום → כותבת
+   `appsettings.json` (סיסמה מוצפנת למחשב הזה) → בודקת את המסד → כותבת
+   `FamilyRegistryDir` / `FamilyRegistryFile` ב-`tbMainParameters` → מתקינה ומפעילה
+   את השירות → פותחת את הפורט בחומת האש → בודקת שהאתר עונה → יוצרת קיצורי דרך לאתר
+   → מתקינה את אפליקציית ההנחות (קיצור "ניהול הנחות") → מתקינה את אפליקציית הגביה
+   (קיצור "ניהול גביית ארנונה"), ומעדכנת ב-`tbGAppSettings` את הנתיבים שלה
+   (`PythonExePath`, `PythonScriptsDir`, `AssetsKindJsonPath`) — מסד משוחזר מגיע עם
+   הנתיבים של מחשב הפיתוח → יוצרת את 4 המשימות המתוזמנות של אפליקציית הגביה.
+6. **להעתיק** את `YOSSI-APP-DATA.xlsx` לתיקייה המאובטחת
+   (ברירת מחדל `C:\MunicipalDiscount\SecureData\FamilyRegistry`).
+7. **לבדוק** מדפדפן במחשב אחר ברשת: `http://<שם-המחשב>:5000`.
+
+**קיצורי דרך לאתר:** ההתקנה יוצרת את הקובץ `בדיקת זכאות להנחה.url` —
+על שולחן העבודה של השרת, ועותק ב-`C:\MunicipalDiscountWeb\` (ליד תיקיית ההתקנה).
+את העותק מעתיקים לשולחן העבודה של כל עובד. **במחשבי העובדים לא מתקינים דבר** —
+רק הקיצור הזה ודפדפן.
+
+אפשר להריץ את תוכנת ההתקנה שוב בכל עת (עדכון גרסה, תיקון שם שרת) — כל שלב
+בודק מה כבר קיים. `appsettings.json` הקודם נשמר כ-`appsettings.json.bak`.
+
+**הודעות שגיאה נפוצות** — תוכנת ההתקנה מסבירה אותן בעברית:
+מסד לא קיים (לא שוחזר גיבוי), כניסה נדחתה (אין Mixed Mode / `sa` מושבת),
+שרת לא נמצא (שם מופע שגוי / שירות SQL לא פועל).
+
+**לא כלול בחבילה:** Python, הספריות שלו ו-ODBC Driver 17 (שלב 4).
+
+**משימות מתוזמנות (אפליקציית הגביה)** — ההתקנה יוצרת אותן, בשעות שהיו במחשב הפיתוח:
+
+| שעה | משימה |
+|---|---|
+| 18:40 | `MonicipalYBD - Daily Reports` — דוחות יומיים ומייל למנהל |
+| 19:00 | `MonicipalYBD - עדכון תקבולים דחויים` |
+| 20:00 | `MonicipalYBD - עידכון עיקולי בנקים` |
+| 21:00 | `MonicipalYBD - עידכון ק_חייבים דוח 24` |
+
+- הן רצות **גם כשאיש אינו מחובר** לשרת. לכן ההתקנה מבקשת את סיסמת חשבון ה-Windows
+  שמריץ אותן (Windows שומר אותה). אם הסיסמה של החשבון משתנה — להריץ את ההתקנה שוב.
+- קבצי הייבוא (דוח 24, עיקולי בנקים, הסדרים) צריכים להגיע מעתה **לתיקיות הייבוא בשרת**.
+- **במחשב הפיתוח יש לבטל את המשימות** (Task Scheduler → Disable), אחרת כל ריצה
+  נעשית פעמיים ומייל הדוחות נשלח פעמיים.
+- עריכת משימה מתוך מסך "תיזמון משימות" באפליקציה מחזירה אותה למצב "רק כשמחובר" —
+  עדיף לשנות שעה דרך Task Scheduler של Windows.
+
+---
+
+## 1. דרישות
+
+| | |
+|---|---|
+| מחשב מארח | מחשב המנהל — אותו מחשב שבו רץ SQL Server |
+| Runtime | ASP.NET Core Runtime 8.0 (או .NET 8 SDK) |
+| הרשאות | חשבון עם הרשאת התקנת שירות (Administrator) |
+| מחשבי עובדים | דפדפן בלבד — אין צורך בהתקנה |
+
+חשוב: הסיסמה ב-`appsettings.json` מוצפנת ב-DPAPI בהיקף **LocalMachine**.
+היא ניתנת לפענוח רק במחשב שבו הורץ `MunicipalDiscount.SecretsSetup.exe`.
+אם מעבירים את האפליקציה למחשב אחר — יש להריץ שם את SecretsSetup מחדש
+ולהעתיק את הערך החדש לשדה `EncryptedPassword`.
+
+---
+
+## 2. הגדרות
+
+### `appsettings.json`
+
+```jsonc
+{
+  "Urls": "http://0.0.0.0:5000",       // 0.0.0.0 = מאזין לכל הרשת, לא רק localhost
+  "ConnectionString": { ... },          // זהה לזה של אפליקציית הדסקטופ
+  "FamilyRegistry": {
+    "Directory": "C:\\...\\תיקיית רישום אוכלוסין",
+    "FileNamePattern": "רישום אוכלוסין.xlsx",   // {client} יוחלף במספר הלקוח
+    "AdultAge": 18
+  }
+}
+```
+
+### `tbMainParameters` (גובר על appsettings)
+
+| Key | משמעות |
+|---|---|
+| `FamilyRegistryDir` | תיקיית קובץ רישום אוכלוסין |
+| `FamilyRegistryFile` | שם הקובץ; `{client}` יוחלף במספר הלקוח |
+| `FamilyRegistryAdultAge` | גיל בגירות לצורך הזנת הכנסה (ברירת מחדל 18) |
+
+כך אפשר לשנות נתיב מתוך ManParametersForm בלי לפרסם מחדש.
+הערכים נקראים פעם אחת בעליית התהליך — לאחר שינוי יש להפעיל מחדש את השירות.
+
+---
+
+## 3. בדיקה מקומית (לפני התקנה כשירות)
+
+```powershell
+cd C:\Users\User\source\repos\MunicipalDiscountWeb\MunicipalDiscountWeb
+dotnet run
+```
+
+פתח בדפדפן: `http://localhost:5000` — אמור להפנות למסך כניסה.
+הכניסה היא עם אותם שם משתמש וסיסמה של אפליקציית הדסקטופ (טבלת `tbUsers`).
+
+---
+
+## 4. פרסום
+
+```powershell
+dotnet publish C:\Users\User\source\repos\MunicipalDiscountWeb\MunicipalDiscountWeb\MunicipalDiscountWeb.csproj -c Release -o C:\MunicipalDiscountWeb\app
+```
+
+---
+
+## 5. התקנה כשירות Windows
+
+ב-PowerShell **כמנהל**:
+
+```powershell
+sc.exe create MunicipalDiscountWeb `
+    binPath= "C:\MunicipalDiscountWeb\app\MunicipalDiscountWeb.exe" `
+    start= auto `
+    DisplayName= "Municipal Discount Web"
+
+sc.exe description MunicipalDiscountWeb "טופס בדיקת זכאות להנחה - גרסת web"
+sc.exe start MunicipalDiscountWeb
+```
+
+שים לב לרווח אחרי `binPath=` ו-`start=` — זו תחביר של `sc.exe` ולא טעות.
+
+### חשוב: הרשאות לתיקייה המאובטחת של קובץ רישום האוכלוסין
+
+הקובץ יושב בתיקייה מאובטחת בתוך התיקייה המשותפת, ולכן **חשבון השירות חייב
+הרשאת קריאה על אותה תיקייה**.
+
+שירות Windows רץ כברירת מחדל תחת `LocalSystem`, שניגש לשיתוף ברשת בשם
+**חשבון המחשב** — ברוב המקרים הוא יידחה, והדף יציג שגיאה שהקובץ לא נמצא.
+
+הפתרון: להריץ את השירות תחת חשבון שיש לו קריאה על התיקייה המאובטחת:
+
+```powershell
+sc.exe config MunicipalDiscountWeb obj= ".\שם_המשתמש" password= "הסיסמה"
+sc.exe stop MunicipalDiscountWeb
+sc.exe start MunicipalDiscountWeb
+```
+
+לחלופין — להצביע על נתיב רשת (UNC) של תיקייה משותפת במקום תיקייה מסונכרנת.
+
+### פקודות שימושיות
+
+```powershell
+sc.exe query  MunicipalDiscountWeb     # מצב השירות
+sc.exe stop   MunicipalDiscountWeb
+sc.exe delete MunicipalDiscountWeb     # הסרה
+```
+
+לוגים: Event Viewer → Windows Logs → Application.
+
+---
+
+## 6. פתיחת הפורט בחומת האש
+
+בלי זה האתר יעבוד רק על מחשב המנהל עצמו:
+
+```powershell
+netsh advfirewall firewall add rule `
+    name="MunicipalDiscountWeb 5000" `
+    dir=in action=allow protocol=TCP localport=5000
+```
+
+---
+
+## 7. גישה מהעובדים
+
+```
+http://<שם-המחשב-של-המנהל>:5000
+```
+
+לדוגמה: `http://DESKTOP-MUPUTRI:5000`
+
+מומלץ ליצור קיצור דרך בשולחן העבודה של כל עובד.
+אם שם המחשב לא נפתר ברשת — יש להשתמש בכתובת IP קבועה.
+
+---
+
+## 8. הערות אבטחה
+
+- התעבורה היא **HTTP ולא HTTPS** — מתאים לרשת פנימית סגורה בלבד.
+  אם האתר ייחשף מחוץ לרשת המוסדית, חובה להוסיף HTTPS.
+- סיסמאות ב-`tbUsers` שמורות **ללא הצפנה** (כך גם באפליקציית הדסקטופ).
+  מומלץ לעבור ל-hash בהמשך — שינוי שצריך להיעשות בשתי האפליקציות יחד.
+- פרטי החיבור ל-SQL קיימים רק על מחשב המנהל. למחשבי העובדים אין גישה
+  ישירה למסד הנתונים — שיפור לעומת המצב שבו כל עובד מריץ את אפליקציית הדסקטופ.
+
+---
+
+## 9. מבנה הפרויקט
+
+```
+MunicipalDiscountWeb/
+├─ SETUP.md
+├─ build_install_package.ps1          בניית חבילת ההתקנה (סעיף 0)
+├─ MunicipalDiscountWeb.sln
+├─ MunicipalDiscountWeb.Setup/        תוכנת ההתקנה (Installer.cs = השלבים, SetupForm.cs = המסך)
+└─ MunicipalDiscountWeb/
+   ├─ Program.cs                       הפעלה, אימות, רישום שירותים
+   ├─ appsettings.json
+   ├─ Classes/
+   │  ├─ DatabaseConfig.cs             עותק מאפליקציית הדסקטופ
+   │  └─ SecretProtector.cs            עותק — ה-Entropy חייב להישאר זהה
+   ├─ Models/                          FamilyMember, ClientInfo, EligibilityResult
+   ├─ Services/
+   │  ├─ AppParameters.cs              קריאת tbMainParameters
+   │  ├─ UserService.cs                אימות מול tbUsers / tbUserPermissions
+   │  ├─ EligibilityService.cs         כל ה-SQL של חישוב ואישור ההנחה
+   │  └─ FamilyRegistryService.cs      קריאת קובץ רישום אוכלוסין (Excel)
+   ├─ Components/
+   │  ├─ Layout/MainLayout.razor
+   │  └─ Pages/
+   │     ├─ Login.razor                מסך כניסה
+   │     └─ EligibilityCheck.razor     הטופס עצמו
+   └─ wwwroot/app.css                  עיצוב RTL בצבעי המערכת
+```

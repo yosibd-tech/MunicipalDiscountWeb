@@ -1,0 +1,678 @@
+﻿namespace MunicipalDiscountWeb.Setup;
+
+/// <summary>
+/// The install screen: every value on one page, then one button.
+///
+/// The UI is built in code rather than in a .Designer.cs file — this app is
+/// installed once or twice and never opened again, and a designer file would
+/// be one more thing to keep in step for no gain.
+/// </summary>
+public class SetupForm : Form
+{
+    private readonly TextBox _source = Field();
+    private readonly TextBox _target = Field();
+    private readonly TextBox _registryFolder = Field();
+    private readonly TextBox _registryFile = Field();
+    private readonly TextBox _registryReader = Field();
+
+    /// <summary>
+    /// A dropdown of the SQL Server instances found on this machine, and still
+    /// typeable: a remote server, or an instance the registry does not show.
+    /// </summary>
+    private readonly ComboBox _sqlServer = new()
+    {
+        Dock = DockStyle.Fill,
+        Margin = new Padding(3, 3, 3, 6),
+        RightToLeft = RightToLeft.No,
+        DropDownStyle = ComboBoxStyle.DropDown,
+        FlatStyle = FlatStyle.Standard,
+    };
+    private readonly TextBox _sqlDatabase = Field();
+    private readonly TextBox _sqlUser = Field();
+    private readonly TextBox _sqlPassword = Field();
+
+    private readonly TextBox _port = Field();
+
+    /// <summary>
+    /// Reuse the password stored in the install folder's appsettings.json —
+    /// available only when one is there and readable on this machine.
+    /// </summary>
+    private readonly CheckBox _useExistingPassword = new()
+    {
+        Text = "השתמש בסיסמה השמורה בתיקיית ההתקנה",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+    };
+
+    /// <summary>
+    /// The password arrives pasted from the municipality's preparation, and a
+    /// masked box gives no way to see whether the paste landed.
+    /// </summary>
+    private readonly CheckBox _showPassword = new()
+    {
+        Text = "הצג סיסמה",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+    };
+
+    /// <summary>
+    /// Checks the database on its own, before the install starts creating
+    /// folders and services - a wrong server or password is the likeliest
+    /// mistake and the cheapest one to catch early.
+    /// </summary>
+    private readonly Button _testDatabase = new()
+    {
+        Text = "בדוק חיבור",
+        Height = 26,
+        Dock = DockStyle.Fill,
+    };
+
+    private readonly CheckBox _installDesktop = new()
+    {
+        Text = "להתקין גם את אפליקציית שולחן העבודה (למנהל)",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+    };
+
+    private readonly TextBox _desktopSource = Field();
+    private readonly TextBox _desktopTarget = Field();
+
+    private readonly CheckBox _installYbd = new()
+    {
+        Text = "להתקין גם את אפליקציית הגביה (MonicipalYBD)",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+    };
+
+    private readonly TextBox _ybdSource = Field();
+    private readonly TextBox _ybdTarget = Field();
+
+    private readonly CheckBox _createYbdTasks = new()
+    {
+        Text = "ליצור את המשימות המתוזמנות (דוחות יומיים וייבוא לילי)",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+    };
+
+    private readonly TextBox _taskAccount = Field();
+    private readonly TextBox _taskPassword = Field();
+
+    private readonly Button _install = new()
+    {
+        Text = "התקן",
+        Height = 34,
+        BackColor = Color.FromArgb(42, 82, 152),
+        ForeColor = Color.White,
+        FlatStyle = FlatStyle.Flat,
+        Font = new Font("Tahoma", 10F, FontStyle.Bold),
+    };
+
+    private readonly Label _stepLabel = new()
+    {
+        Text = "",
+        AutoSize = false,
+        Height = 22,
+        ForeColor = Color.FromArgb(42, 82, 152),
+        Font = new Font("Tahoma", 9F, FontStyle.Bold),
+        TextAlign = ContentAlignment.MiddleRight,
+    };
+
+    private readonly TextBox _log = new()
+    {
+        Multiline = true,
+        ReadOnly = true,
+        ScrollBars = ScrollBars.Vertical,
+        BackColor = Color.White,
+        Font = new Font("Consolas", 9F),
+        RightToLeft = RightToLeft.No,
+        Dock = DockStyle.Fill,
+    };
+
+    public SetupForm()
+    {
+        Text = $"התקנת מערכת הנחות ארנונה — {Installer.PackageVersionDisplay}";
+        RightToLeft = RightToLeft.Yes;
+        RightToLeftLayout = true;
+        Font = new Font("Tahoma", 9F);
+        BackColor = Color.FromArgb(243, 246, 251);
+        StartPosition = FormStartPosition.CenterScreen;
+        MinimumSize = new Size(760, 620);
+        Size = new Size(820, 760);
+
+        // Order matters: the LAST control added takes its place first, so the
+        // header sits at the top and the button strip at the bottom, and the
+        // fields get whatever is left - never the other way round.
+        Controls.Add(BuildFieldsArea());
+        Controls.Add(BuildLog());
+        Controls.Add(BuildButtonBar());
+        Controls.Add(BuildHeader());
+
+        FillDefaults();
+
+        _install.Click += OnInstallClick;
+
+        _showPassword.CheckedChanged += (_, _) =>
+            _sqlPassword.UseSystemPasswordChar = !_showPassword.Checked;
+
+        _testDatabase.Click += OnTestDatabaseClick;
+
+        _useExistingPassword.CheckedChanged += (_, _) =>
+        {
+            _sqlPassword.Enabled = !_useExistingPassword.Checked;
+            _showPassword.Enabled = !_useExistingPassword.Checked;
+        };
+        _installDesktop.CheckedChanged += (_, _) =>
+        {
+            _desktopSource.Enabled = _installDesktop.Checked;
+            _desktopTarget.Enabled = _installDesktop.Checked;
+        };
+        _installYbd.CheckedChanged += (_, _) =>
+        {
+            _ybdSource.Enabled = _installYbd.Checked;
+            _ybdTarget.Enabled = _installYbd.Checked;
+            _createYbdTasks.Enabled = _installYbd.Checked;
+            UpdateTaskFields();
+        };
+        _createYbdTasks.CheckedChanged += (_, _) => UpdateTaskFields();
+
+        // The server carries all three apps, so everything starts ticked. Set
+        // after the handlers above, so the dependent boxes are enabled with them.
+        _installDesktop.Checked = true;
+        _createYbdTasks.Checked = true;
+        _installYbd.Checked = true;
+    }
+
+    // ── the screen ────────────────────────────────────────────────────────
+
+    private static TextBox Field() => new()
+    {
+        Dock = DockStyle.Fill,
+        Margin = new Padding(3, 3, 3, 6),
+        RightToLeft = RightToLeft.No,
+        TextAlign = HorizontalAlignment.Left,
+    };
+
+    private Control BuildHeader()
+    {
+        var header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 52,
+            BackColor = Color.FromArgb(42, 82, 152),
+        };
+
+        header.Controls.Add(new Label
+        {
+            // The version being installed, so the package can't be mistaken.
+            Text = $"התקנת מערכת הנחות ארנונה — שרת המנהל  ·  מתקין {Installer.PackageVersionDisplay}",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Tahoma", 12F, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(16, 0, 16, 0),
+        });
+
+        return header;
+    }
+
+    /// <summary>
+    /// The fields, in a panel that scrolls. A machine with a short screen used
+    /// to push the install button out of sight, which made the app look broken.
+    /// </summary>
+    private Control BuildFieldsArea()
+    {
+        var host = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Padding = new Padding(14, 10, 14, 10),
+            BackColor = Color.FromArgb(243, 246, 251),
+        };
+
+        var fields = BuildFields();
+        fields.Dock = DockStyle.Top;
+        host.Controls.Add(fields);
+        return host;
+    }
+
+    /// <summary>
+    /// Small while it is empty - the fields need the room more - and grown to
+    /// full size the moment an install starts writing into it.
+    /// </summary>
+    private readonly Panel _logHost = new();
+
+    private const int LogHeightIdle = 64;
+    private const int LogHeightRunning = 220;
+
+    private Control BuildLog()
+    {
+        var host = _logHost;
+        host.Dock = DockStyle.Bottom;
+        host.Height = LogHeightIdle;
+
+        host.Padding = new Padding(14, 0, 14, 6);
+        host.BackColor = Color.FromArgb(243, 246, 251);
+
+        host.Controls.Add(_log);
+        return host;
+    }
+
+    private Control BuildButtonBar()
+    {
+        var bar = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 76,
+            Padding = new Padding(14, 8, 14, 8),
+            BackColor = Color.FromArgb(243, 246, 251),
+        };
+
+        _install.Dock = DockStyle.Top;
+        _stepLabel.Dock = DockStyle.Bottom;
+
+        bar.Controls.Add(_stepLabel);
+        bar.Controls.Add(_install);
+
+        return bar;
+    }
+
+    private Control BuildFields()
+    {
+        var grid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 3,
+            BackColor = Color.White,
+            Padding = new Padding(10, 8, 10, 8),
+        };
+
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40F));
+
+        AddSection(grid, "קבצי האפליקציה");
+        AddRow(grid, "תיקיית המקור (publish):", _source, browse: true);
+        AddRow(grid, "תיקיית ההתקנה:", _target, browse: true);
+
+        AddSection(grid, "קובץ רישום אוכלוסין");
+        AddRow(grid, "תיקייה מאובטחת:", _registryFolder, browse: true);
+        AddRow(grid, "שם הקובץ:", _registryFile);
+        AddRow(grid, "חשבון קריאה נוסף (רשות):", _registryReader);
+
+        AddSection(grid, "מסד הנתונים");
+        AddRow(grid, "שרת SQL:", _sqlServer);
+        AddRow(grid, "מסד נתונים:", _sqlDatabase);
+        AddRow(grid, "משתמש:", _sqlUser);
+        AddRow(grid, "סיסמה:", _sqlPassword);
+        _sqlPassword.UseSystemPasswordChar = true;
+
+        grid.Controls.Add(_useExistingPassword, 1, grid.RowCount);
+        grid.SetColumnSpan(_useExistingPassword, 2);
+        grid.RowCount++;
+
+        var databaseTools = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            Margin = new Padding(0, 2, 0, 6),
+        };
+
+        _testDatabase.AutoSize = true;
+        _testDatabase.Dock = DockStyle.None;
+        _testDatabase.Margin = new Padding(0, 0, 12, 0);
+        _showPassword.Margin = new Padding(0, 5, 0, 0);
+
+        databaseTools.Controls.Add(_testDatabase);
+        databaseTools.Controls.Add(_showPassword);
+
+        grid.Controls.Add(databaseTools, 1, grid.RowCount);
+        grid.SetColumnSpan(databaseTools, 2);
+        grid.RowCount++;
+
+        AddSection(grid, "השירות");
+        AddRow(grid, "פורט:", _port);
+
+        AddSection(grid, "אפליקציית שולחן העבודה");
+        grid.Controls.Add(_installDesktop, 1, grid.RowCount);
+        grid.SetColumnSpan(_installDesktop, 2);
+        grid.RowCount++;
+
+        AddRow(grid, "תיקיית המקור:", _desktopSource, browse: true);
+        AddRow(grid, "תיקיית ההתקנה:", _desktopTarget, browse: true);
+
+        _desktopSource.Enabled = false;
+        _desktopTarget.Enabled = false;
+
+        AddSection(grid, "אפליקציית הגביה");
+        grid.Controls.Add(_installYbd, 1, grid.RowCount);
+        grid.SetColumnSpan(_installYbd, 2);
+        grid.RowCount++;
+
+        AddRow(grid, "תיקיית המקור:", _ybdSource, browse: true);
+        AddRow(grid, "תיקיית ההתקנה:", _ybdTarget, browse: true);
+
+        _ybdSource.Enabled = false;
+        _ybdTarget.Enabled = false;
+
+        grid.Controls.Add(_createYbdTasks, 1, grid.RowCount);
+        grid.SetColumnSpan(_createYbdTasks, 2);
+        grid.RowCount++;
+
+        AddRow(grid, "חשבון Windows להרצה:", _taskAccount);
+        AddRow(grid, "סיסמת החשבון:", _taskPassword);
+        _taskPassword.UseSystemPasswordChar = true;
+
+        _createYbdTasks.Enabled = false;
+        _taskAccount.Enabled = false;
+        _taskPassword.Enabled = false;
+
+        return grid;
+    }
+
+    private void UpdateTaskFields()
+    {
+        bool on = _installYbd.Checked && _createYbdTasks.Checked;
+        _taskAccount.Enabled = on;
+        _taskPassword.Enabled = on;
+    }
+
+    private static void AddSection(TableLayoutPanel grid, string title)
+    {
+        var label = new Label
+        {
+            Text = title,
+            AutoSize = true,
+            Font = new Font("Tahoma", 9F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(42, 82, 152),
+            Margin = new Padding(0, 10, 0, 4),
+        };
+
+        grid.Controls.Add(label, 0, grid.RowCount);
+        grid.SetColumnSpan(label, 3);
+        grid.RowCount++;
+    }
+
+    private void AddRow(TableLayoutPanel grid, string caption, Control box, bool browse = false)
+    {
+        int row = grid.RowCount;
+
+        grid.Controls.Add(new Label
+        {
+            Text = caption,
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            Height = 26,
+        }, 0, row);
+
+        grid.Controls.Add(box, 1, row);
+
+        if (browse && box is TextBox textBox)
+        {
+            var button = new Button { Text = "...", Width = 34, Height = 24, Dock = DockStyle.Fill };
+            button.Click += (_, _) => PickFolder(textBox);
+            grid.Controls.Add(button, 2, row);
+        }
+
+        grid.RowCount = row + 1;
+    }
+
+    private static void PickFolder(TextBox box)
+    {
+        using var dialog = new FolderBrowserDialog();
+
+        if (Directory.Exists(box.Text)) dialog.SelectedPath = box.Text;
+        if (dialog.ShowDialog() == DialogResult.OK) box.Text = dialog.SelectedPath;
+    }
+
+    /// <summary>
+    /// Sensible starting values. The source folder is guessed from where this
+    /// exe sits, since the published app is normally carried next to it.
+    /// </summary>
+    private void FillDefaults()
+    {
+        // The install package is Setup\ + app\ + desktop\ + ybd\ side by side
+        // (build_install_package.ps1), so every source is looked for there.
+        string here = AppContext.BaseDirectory.TrimEnd('\\');
+        string package = Path.GetDirectoryName(here) ?? here;
+        string beside = Path.Combine(package, "app");
+        string desktopBeside = Path.Combine(package, "desktop");
+        string ybdBeside = Path.Combine(package, "ybd");
+
+        _source.Text = Directory.Exists(beside) ? beside : @"C:\MunicipalDiscountWeb\app";
+        _target.Text = @"C:\MunicipalDiscountWeb\app";
+
+        _registryFolder.Text = @"C:\MunicipalDiscount\SecureData\FamilyRegistry";
+        _registryFile.Text = "YOSSI-APP-DATA.xlsx";
+
+        // What is actually installed here, rather than a guess. The first one
+        // is selected; a machine with several instances shows them all.
+        var instances = SqlInstances.Detect();
+        foreach (string instance in instances)
+            _sqlServer.Items.Add(instance);
+
+        _sqlServer.Text = instances.Count > 0 ? instances[0] : Environment.MachineName;
+        _sqlDatabase.Text = "MunicipalDiscount";
+        _sqlUser.Text = "sa";
+
+        _port.Text = "5000";
+
+        _desktopSource.Text = Directory.Exists(desktopBeside) ? desktopBeside : @"C:\MunicipalDiscount\app";
+        _desktopTarget.Text = @"C:\MunicipalDiscount\app";
+
+        _ybdSource.Text = Directory.Exists(ybdBeside) ? ybdBeside : @"C:\MonicipalYBD\app";
+        _ybdTarget.Text = @"C:\MonicipalYBD\app";
+
+        // Whoever runs the installer - normally the manager, whose machine it is.
+        _taskAccount.Text = $@"{Environment.UserDomainName}\{Environment.UserName}";
+    }
+
+    // ── running it ────────────────────────────────────────────────────────
+
+    private async void OnInstallClick(object? sender, EventArgs e)
+    {
+        if (!Validate(out InstallOptions options)) return;
+
+        _log.Clear();
+        _logHost.Height = LogHeightRunning;
+        _install.Enabled = false;
+        Cursor = Cursors.WaitCursor;
+
+        try
+        {
+            var installer = new Installer(Log, Step);
+            await Task.Run(() => installer.Run(options));
+
+            MessageBox.Show(this,
+                $"ההתקנה הושלמה.\n\nכתובת לעובדים:\n{Installer.SiteAddress(options)}\n\n" +
+                $"קיצור דרך להעתקה לשולחן העבודה של כל עובד:\n{Installer.WorkerShortcutPath(options)}",
+                "הצלחה", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            Log("");
+            Log("שגיאה: " + ex.Message);
+            Step("ההתקנה נעצרה");
+
+            MessageBox.Show(this, ex.Message, "שגיאה בהתקנה",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _install.Enabled = true;
+            Cursor = Cursors.Default;
+        }
+    }
+
+    /// <summary>
+    /// Opens the database with what is on screen and reports what it found.
+    /// Nothing is written and nothing is installed.
+    /// </summary>
+    private void OnTestDatabaseClick(object? sender, EventArgs e)
+    {
+        string server = _sqlServer.Text.Trim();
+        string database = _sqlDatabase.Text.Trim();
+        string user = _sqlUser.Text.Trim();
+
+        string password;
+        try
+        {
+            password = CurrentPassword();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "סיסמה", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string? missing = MissingDatabaseField(server, database, user, password);
+        if (missing is not null)
+        {
+            Refuse($"חסר נתון: {missing}");
+            return;
+        }
+
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            string connectionString =
+                $"Server={server};Database={database};User Id={user};" +
+                $"Password={password};Encrypt=False;Trust Server Certificate=True";
+
+            int users = Installer.CountUsers(connectionString);
+
+            MessageBox.Show(this,
+                $"החיבור הצליח.\n\nמסד נתונים: {database}\nמשתמשים בטבלת tbUsers: {users}",
+                "בדיקת חיבור", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex)
+        {
+            MessageBox.Show(this, Installer.ExplainSqlError(ex, server, database), "החיבור נכשל",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "החיבור נכשל",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
+        }
+    }
+
+    private bool Validate(out InstallOptions options)
+    {
+        options = new InstallOptions
+        {
+            SourceFolder = _source.Text.Trim(),
+            TargetFolder = _target.Text.Trim(),
+            RegistryFolder = _registryFolder.Text.Trim(),
+            RegistryFileName = _registryFile.Text.Trim(),
+            RegistryReaderAccount = _registryReader.Text.Trim(),
+            SqlServer = _sqlServer.Text.Trim(),
+            SqlDatabase = _sqlDatabase.Text.Trim(),
+            SqlUser = _sqlUser.Text.Trim(),
+            SqlPassword = _useExistingPassword.Checked ? "" : _sqlPassword.Text,
+            UseExistingPassword = _useExistingPassword.Checked,
+            InstallDesktop = _installDesktop.Checked,
+            DesktopSourceFolder = _desktopSource.Text.Trim(),
+            DesktopTargetFolder = _desktopTarget.Text.Trim(),
+            InstallYbd = _installYbd.Checked,
+            YbdSourceFolder = _ybdSource.Text.Trim(),
+            YbdTargetFolder = _ybdTarget.Text.Trim(),
+            CreateYbdTasks = _installYbd.Checked && _createYbdTasks.Checked,
+            TaskAccount = _taskAccount.Text.Trim(),
+            TaskPassword = _taskPassword.Text,
+        };
+
+        if (options.SourceFolder.Length == 0 || options.TargetFolder.Length == 0)
+            return Refuse("יש להזין תיקיית מקור ותיקיית התקנה");
+
+        if (options.RegistryFolder.Length == 0 || options.RegistryFileName.Length == 0)
+            return Refuse("יש להזין תיקייה ושם קובץ לרישום אוכלוסין");
+
+        // With the stored password, the install reads it itself - but it is
+        // checked here, so a file that cannot be read is caught before the
+        // install starts creating folders and services.
+        if (options.UseExistingPassword)
+        {
+            try
+            {
+                Installer.ReadExistingPassword(options.TargetFolder);
+            }
+            catch (Exception ex)
+            {
+                return Refuse(ex.Message);
+            }
+        }
+
+        string? missingDatabaseField = MissingDatabaseField(
+            options.SqlServer, options.SqlDatabase, options.SqlUser,
+            options.UseExistingPassword ? "stored" : options.SqlPassword);
+
+        if (missingDatabaseField is not null)
+            return Refuse($"חסר נתון: {missingDatabaseField}");
+
+        if (!int.TryParse(_port.Text.Trim(), out int port) || port < 1 || port > 65535)
+            return Refuse("פורט חייב להיות מספר בין 1 ל-65535");
+
+        options.Port = port;
+
+        if (options.InstallDesktop &&
+            (options.DesktopSourceFolder.Length == 0 || options.DesktopTargetFolder.Length == 0))
+        {
+            return Refuse("יש להזין תיקיות לאפליקציית שולחן העבודה, או לבטל את הסימון");
+        }
+
+        if (options.InstallYbd &&
+            (options.YbdSourceFolder.Length == 0 || options.YbdTargetFolder.Length == 0))
+        {
+            return Refuse("יש להזין תיקיות לאפליקציית הגביה, או לבטל את הסימון");
+        }
+
+        if (options.CreateYbdTasks &&
+            (options.TaskAccount.Length == 0 || options.TaskPassword.Length == 0))
+        {
+            return Refuse("למשימות המתוזמנות יש להזין חשבון Windows וסיסמה, או לבטל את הסימון");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Which database field is empty, by the name printed beside it - "the
+    /// details are incomplete" left the operator hunting for which one.
+    /// </summary>
+    private static string? MissingDatabaseField(
+        string server, string database, string user, string password) =>
+        server.Length == 0   ? "שרת SQL"
+        : database.Length == 0 ? "מסד נתונים"
+        : user.Length == 0     ? "משתמש"
+        : password.Length == 0 ? "סיסמה"
+        : null;
+
+    /// <summary>The typed password, or the stored one when that is the choice.</summary>
+    private string CurrentPassword() =>
+        _useExistingPassword.Checked
+            ? Installer.ReadExistingPassword(_target.Text.Trim())
+            : _sqlPassword.Text;
+
+    private bool Refuse(string message)
+    {
+        MessageBox.Show(this, message, "חסר נתון", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        return false;
+    }
+
+    // The installer runs on a worker thread; both of these are called from it.
+    private void Log(string line) =>
+        BeginInvoke(() => _log.AppendText(line + Environment.NewLine));
+
+    private void Step(string name) =>
+        BeginInvoke(() =>
+        {
+            _stepLabel.Text = name;
+            _log.AppendText("── " + name + " ──" + Environment.NewLine);
+        });
+}

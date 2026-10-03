@@ -1,0 +1,108 @@
+@page "/login"
+@using System.ComponentModel.DataAnnotations
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@inject UserService Users
+@inject NavigationManager Nav
+@attribute [AllowAnonymous]
+
+@* Deliberately NOT interactive: sign-in needs HttpContext, which is only
+   available while the response is still being composed (static SSR). *@
+
+<PageTitle>כניסה למערכת</PageTitle>
+
+<div class="login-wrap">
+    <div class="card login-card">
+        <h1 class="login-title">ניהול הנחות — כניסה למערכת</h1>
+
+        <EditForm Model="Input" FormName="login" OnValidSubmit="DoLoginAsync">
+            <DataAnnotationsValidator />
+
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-error">@_error</div>
+            }
+
+            <div class="field">
+                <label for="username">שם משתמש:</label>
+                <InputText id="username" @bind-Value="Input.Username" class="input" autocomplete="username" />
+                <ValidationMessage For="() => Input.Username" />
+            </div>
+
+            <div class="field">
+                <label for="password">סיסמה:</label>
+                <InputText id="password" @bind-Value="Input.Password" type="password" class="input" autocomplete="current-password" />
+                <ValidationMessage For="() => Input.Password" />
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">כניסה</button>
+        </EditForm>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm] private LoginInput Input { get; set; } = new();
+
+    [SupplyParameterFromQuery(Name = "returnUrl")] private string? ReturnUrl { get; set; }
+
+    private string? _error;
+
+    private async Task DoLoginAsync()
+    {
+        AuthenticatedUser? user;
+        try
+        {
+            user = await Users.AuthenticateAsync(Input.Username, Input.Password);
+        }
+        catch (Exception)
+        {
+            _error = "שגיאה בחיבור למסד נתונים. נא לפנות למנהל המערכת.";
+            return;
+        }
+
+        if (user is null)
+        {
+            _error = "שם משתמש או סיסמה שגויים";
+            return;
+        }
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Name, user.FullName),
+            new("username", user.Username),
+            new("identityCard", user.IdentityCard),
+        };
+
+        if (user.IsAdmin)
+            claims.Add(new Claim(ClaimTypes.Role, "Admin"));
+
+        foreach (string permission in user.Permissions)
+            claims.Add(new Claim("permission", permission));
+
+        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity));
+
+        // Only accept local return paths — an absolute URL here would be an
+        // open redirect.
+        string target = !string.IsNullOrWhiteSpace(ReturnUrl) && !ReturnUrl.Contains("//")
+            ? ReturnUrl
+            : "eligibility";
+
+        Nav.NavigateTo(target, forceLoad: true);
+    }
+
+    private sealed class LoginInput
+    {
+        [Required(ErrorMessage = "נא להזין שם משתמש")]
+        public string Username { get; set; } = "";
+
+        [Required(ErrorMessage = "נא להזין סיסמה")]
+        public string Password { get; set; } = "";
+    }
+}

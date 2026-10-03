@@ -1,0 +1,44 @@
+@inherits LayoutComponentBase
+
+<header class="topbar">
+    <div class="topbar-title">ניהול הנחות — מבחן הכנסה</div>
+
+    <AuthorizeView>
+        <Authorized>
+            <div class="topbar-user">
+                <span class="user-name">@context.User.Identity?.Name</span>
+                <form method="post" action="/logout">
+                    <button type="submit" class="btn btn-plain">יציאה</button>
+                </form>
+            </div>
+        </Authorized>
+    </AuthorizeView>
+</header>
+
+<main class="page">
+    @Body
+</main>
+
+@* The package version (build_install_package.ps1 -Version); a plain build
+   has none (1.0.0) and shows as a development build. *@
+<footer style="text-align:center; font-size:0.8em; color:#888; padding:12px 0;">
+    @VersionText
+</footer>
+
+<div id="blazor-error-ui">
+    אירעה שגיאה בלתי צפויה.
+    <a href="" class="reload">רענון</a>
+    <a class="dismiss">🗙</a>
+</div>
+
+@code {
+    private static readonly string VersionText = BuildVersionText();
+
+    private static string BuildVersionText()
+    {
+        var v = typeof(MainLayout).Assembly.GetName().Version;
+        return v == null || (v.Major == 1 && v.Minor == 0 && v.Build == 0)
+            ? "גרסת פיתוח"
+            : $"גרסה {v.Major}.{v.Minor}.{v.Build}";
+    }
+}

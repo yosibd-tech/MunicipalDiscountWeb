@@ -1,0 +1,9 @@
+@* Fallback only. Cookie authentication already redirects anonymous requests to
+   /login at the endpoint level, so this rarely renders. It uses a plain link
+   rather than NavigationManager.NavigateTo because navigating during rendering
+   throws NavigationException, which the debugger breaks on every time. *@
+
+<div class="alert alert-warn">
+    יש להתחבר למערכת כדי להציג דף זה.
+    <a href="login">מעבר לדף הכניסה</a>
+</div>

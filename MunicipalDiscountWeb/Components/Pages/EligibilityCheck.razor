@@ -1,0 +1,1318 @@
+﻿@page "/"
+@page "/eligibility"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject EligibilityService Eligibility
+@inject FamilyRegistryService Registry
+@inject IJSRuntime JS
+
+<PageTitle>בדיקת זכאות להנחה — מבחן הכנסה</PageTitle>
+
+<h1 class="page-title">בדיקת זכאות להנחה — מבחן הכנסה</h1>
+
+@if (_error is not null)
+{
+    <div class="alert alert-error no-print">@_error</div>
+}
+@if (_warning is not null)
+{
+    <div class="alert alert-warn no-print">@_warning</div>
+}
+@if (_success is not null)
+{
+    <div class="alert alert-ok no-print">@_success</div>
+}
+
+<div class="layout">
+
+    <div class="col-main">
+
+        <section class="card">
+            <h2>פרטי לקוח</h2>
+
+            @* Year, client number and name on one line - this bar is on screen
+               all day, so it stays as short as it can be. *@
+            <div class="row">
+                <div class="field">
+                    <label for="year">שנה:</label>
+                    <select id="year" class="input input-year" @bind="_year">
+                        @foreach (int y in YearChoices)
+                        {
+                            <option value="@y">@y</option>
+                        }
+                    </select>
+                </div>
+
+                @* Plain text, not type="date": no calendar popup and no value
+                   invented from today. Empty stays empty until the clerk types it. *@
+                <div class="field">
+                    <label for="clientnum">מספר לקוח:</label>
+                    <input id="clientnum" class="input input-client" @ref="_clientNumberInput"
+                           @bind="_clientNumber"
+                           @bind:event="oninput" @onkeydown="OnClientKeyDown"
+                           onfocus="this.select()" />
+                </div>
+
+                <button class="btn" @onclick="SearchAsync" disabled="@_busy">חיפוש</button>
+
+                <AuthorizeView Context="auth">
+                    <Authorized>
+                        @if (CanAddClient(auth.User))
+                        {
+                            <button class="btn btn-ghost" title="הוסף לקוח חדש"
+                                    @onclick="() => _showAddClient = true" disabled="@_busy">+</button>
+                        }
+                    </Authorized>
+                </AuthorizeView>
+
+                <div class="field grow">
+                    <label>שם לקוח:</label>
+                    <div class="readonly-value">@(_client?.ClientName ?? "")</div>
+                </div>
+
+                @* Plain text, not type="date": no calendar popup and no value
+                   invented from today. The slashes are inserted while typing. *@
+                <div class="field">
+                    <label for="reqdate">תאריך בקשה:</label>
+                    <input id="reqdate" class="input input-date" type="text"
+                           @ref="_requestDateInput"
+                           placeholder="dd/MM/yy" maxlength="8" inputmode="numeric"
+                           @bind="_requestDateText"
+                           @onkeydown="OnRequestDateKeyDown"
+                           oninput="window.municipalDiscount.maskDate(this)"
+                           onfocus="this.select()" />
+                </div>
+            </div>
+        </section>
+
+        <section class="card">
+            <h2>פרטי משפחה</h2>
+
+            @if (_members.Count == 0 && _manualFamily)
+            {
+                @* הזוג הטרי שאינו בקובץ: לא הוא ולא אשתו. הקובץ אינו יכול לספר
+                   על משפחה שנוצרה אחרי הפקתו, והאזרח עומד בדלפק עם המסמכים -
+                   אז העובד מצהיר על מספר הנפשות ועל ההכנסה, וזה נרשם במסמך. *@
+                <p class="muted source-note">
+                    לא נמצאו נתוני משפחה בקובץ רישום אוכלוסין. יש להזין מספר נפשות
+                    והכנסה — הנתונים יירשמו במסמך כהזנה ידנית.
+                </p>
+
+                <div class="row">
+                    <div class="field">
+                        <label for="manualsize">מספר נפשות במשפחה:</label>
+                        <input id="manualsize" class="input input-num" type="text"
+                               inputmode="numeric" maxlength="2"
+                               oninput="this.value = this.value.replace(/[^0-9]/g, '')"
+                               @bind="_manualFamilySize" onfocus="this.select()" />
+                    </div>
+
+                    <div class="field">
+                        <label for="manualincome">סה"כ הכנסה:</label>
+                        <input id="manualincome" class="input input-num" type="text"
+                               inputmode="decimal" maxlength="10"
+                               oninput="this.value = this.value.replace(/[^0-9.]/g, '')"
+                               @bind="_manualIncome" onfocus="this.select()" />
+                    </div>
+                </div>
+
+                <p class="muted">
+                    יש לכלול את כל בני הבית — בני הזוג והילדים. ההכנסה היא סך ההכנסות
+                    של כל בני הבית, פחות מחצית הכנסת בן, כפי שהוצגו במסמכים.
+                </p>
+            }
+            else if (_members.Count == 0)
+            {
+                <p class="muted">אין נתוני משפחה. יש לחפש לקוח תחילה.</p>
+            }
+            else
+            {
+                <p class="muted source-note">
+                    נתוני המשפחה נקראים מקובץ רישום אוכלוסין ואינם ניתנים לעריכה —
+                    יש להזין הכנסה בלבד.
+                </p>
+
+                <table class="grid">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>ת.ז</th>
+                            <th>שם</th>
+                            <th>גיל</th>
+                            <th>קשר</th>
+                            <th>הכנסה</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (int i = 0; i < _members.Count; i++)
+                        {
+                            var member = _members[i];
+                            int index = i;
+
+                            <tr @key="member.IdentityCard + index">
+                                <td>@(index + 1)</td>
+                                <td>@(member.IsStated ? "—" : member.IdentityCard)</td>
+                                <td>@(member.IsStated ? "" : member.FullName)</td>
+                                <td>@(member.IsStated ? "—" : member.Age.ToString())</td>
+                                <td>@member.Relation</td>
+                                <td>
+                                    @if (member.IsAdult)
+                                    {
+                                        @* Blank instead of 0, and select-on-focus, so the
+                                           worker types straight over it. onmouseup is what
+                                           stops the browser undoing the selection on click. *@
+                                        @* Plain text box, not type="number": no spinner arrows and
+                                           the mouse wheel cannot change the amount. Only digits and
+                                           a decimal point can be typed. *@
+                                        <input type="text" inputmode="decimal" maxlength="10" class="input input-num"
+                                               oninput="this.value = this.value.replace(/[^0-9.]/g, '')"
+                                               value="@(member.Income == 0 ? "" : member.Income.ToString("0.##"))"
+                                               placeholder="0"
+                                               onfocus="this.select()"
+                                               onmouseup="return false;"
+                                               @onchange="e => SetIncome(index, e.Value?.ToString())" />
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">קטין</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                @if (_statedHousehold)
+                {
+                    @* נמצא בקובץ רק כילד בבית הוריו: הוא עצמו מהקובץ, בן/בת הזוג
+                       והילדים מוצהרים כאן - הנישואין מאוחרים מהקובץ. *@
+                    <div class="row">
+                        <div class="field">
+                            <label for="kids">מספר ילדים:</label>
+                            <input id="kids" class="input input-num" type="text"
+                                   inputmode="numeric" maxlength="2"
+                                   oninput="this.value = this.value.replace(/[^0-9]/g, '')"
+                                   @bind="_statedChildren" onfocus="this.select()" />
+                        </div>
+                        <div class="field grow">
+                            <label>&nbsp;</label>
+                            <div class="muted" style="padding-top:6px">
+                                ילדי בני הזוג, שאינם בקובץ. מספר הנפשות לחישוב:
+                                <strong>@StatedFamilySize</strong>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                <p class="muted">
+                    סה"כ נפשות: <strong>@(_statedHousehold ? StatedFamilySize : _members.Count)</strong> ·
+                    בגירים: <strong>@_members.Count(m => m.IsAdult)</strong>
+                    @if (_excludedCount > 0)
+                    {
+                        <span> · לא נכללו (אח/הורה): <strong>@_excludedCount</strong></span>
+                    }
+                </p>
+            }
+        </section>
+
+        <button class="btn btn-primary btn-block calc-btn" @onclick="CalculateAsync" disabled="@_busy">
+            חשב הנחה
+        </button>
+
+        <section class="card">
+            <h2>תוצאת הנחה</h2>
+
+            @* Fixed, narrow boxes - the numbers are short, and stretching them
+               across the card only pushed the parameters below out of sight. *@
+            <div class="row">
+                <div class="field">
+                    <label>הכנסה ממוצעת:</label>
+                    <div class="readonly-value result-box">@(_result is null ? "" : _result.AverageIncome.ToString("N0"))</div>
+                </div>
+
+                <div class="field">
+                    <label>אחוז הנחה:</label>
+                    <div class="readonly-value result-box rate @(_result?.IsEligible == true ? "rate-ok" : "rate-none")">
+                        @(_result?.DisplayRate ?? "")
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label>סכום הנחה מחושב:</label>
+                    <div class="readonly-value result-box rate">
+                        @(_result is null ? "" : _result.DisplayComputedDiscount)
+                    </div>
+                </div>
+            </div>
+
+            @if (_result is not null)
+            {
+                <p class="muted">
+                    הכנסה מובאת בחשבון: <strong>@_result.CountedIncome.ToString("N0")</strong>
+                    ÷ <strong>@_result.FamilySize</strong> נפשות
+                    @if (_result.HalvedChildName is not null)
+                    {
+                        <span> · הכנסת @_result.HalvedChildName נספרה במחצית</span>
+                    }
+                </p>
+
+            }
+
+            @* Every parameter the decision was made against, on screen - the same
+               account the printed document gives. Always shown, empty until
+               חשב הנחה, so the worker knows what to expect and the layout holds. *@
+            <h3 class="sub-h">פרמטרי חישוב</h3>
+            <div class="params">
+                <div><span>גרסת קריטריונים:</span> <strong>@(_result?.CriteriaValidityDate?.ToString("dd/MM/yy") ?? "—")</strong></div>
+                <div><span>מדרגת הכנסה:</span> <strong>@(_result?.CriteriaFromAmount?.ToString("N0") ?? "—") – @(_result?.CriteriaToAmount?.ToString("N0") ?? "—")</strong></div>
+                <div><span>אחוז לפי מבחן הכנסה:</span> <strong>@(_result is null ? "—" : (_result.UncappedRate * 100).ToString("0.##") + "%")</strong></div>
+                <div><span>קוד הנחה:</span> <strong>@(_result?.MunicipalDiscountCode?.ToString() ?? "—") @_result?.MunicipalDiscountName</strong></div>
+                <div><span>גרסת תעריף:</span> <strong>@(_result?.RateFrom?.ToString("dd/MM/yy") ?? "—")@(_result?.RateUntil is null ? "" : " – " + _result.RateUntil.Value.ToString("dd/MM/yy"))</strong></div>
+                <div><span>תקרת הנחה:</span> <strong>@(_result?.MaximumDiscount is null ? "—" : (_result.MaximumDiscount.Value * 100).ToString("0.##") + "%")</strong></div>
+                <div><span>שטח מרבי:</span> <strong>@(_result?.MaximumArea?.ToString("N0") ?? "—")</strong></div>
+                <div><span>אחוז שנקבע:</span> <strong>@(_result?.DisplayRate ?? "—")</strong></div>
+            </div>
+
+            <table class="grid assets-grid">
+                <thead>
+                    <tr>
+                        <th>מספר נכס</th>
+                        <th>קוד</th>
+                        <th>סוג</th>
+                        <th>שטח</th>
+                        <th>חיוב שנתי</th>
+                        <th>חישוב</th>
+                        <th>סכום הנחה</th>
+                        <th>הערה</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (_result is null || _result.Assets.Count == 0)
+                    {
+                        <tr><td colspan="8" class="muted">@(_result is null ? "הנכסים יוצגו לאחר חישוב הנחה" : "לא נמצאו נכסים לשנה זו")</td></tr>
+                    }
+                    else
+                    {
+                        @foreach (var a in _result.Assets)
+                        {
+                            <tr class="@(a.IsResidential ? "" : "row-muted")">
+                                <td>@a.AssetNumber</td>
+                                <td>@(a.AssetCode?.ToString() ?? "—")</td>
+                                <td>@(a.KindName ?? "—")</td>
+                                <td class="num">@(a.AssetSize?.ToString("N2") ?? "—")</td>
+                                <td class="num">@(a.AnnualBilling?.ToString("N0") ?? "—")</td>
+                                <td class="num formula">@ShareFormula(a)</td>
+                                <td class="num"><strong>@a.DisplayShare</strong></td>
+                                <td>
+                                    @a.ExclusionReason
+                                    @if (a.AreaCapped)
+                                    {
+                                        <span>חושב לפי שטח מרבי</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+                @if (_result is not null)
+                {
+                    <tfoot>
+                        <tr>
+                            <th colspan="6">סה"כ (@_result.ResidentialAssets נכסי מגורים מתוך @_result.TotalAssets)</th>
+                            <th class="num">@_result.DisplayComputedDiscount</th>
+                            <th></th>
+                        </tr>
+                    </tfoot>
+                }
+            </table>
+
+            @if (_result is not null)
+            {
+                <p class="muted">
+                    @if (_result.ResidentialAssets == 0)
+                    {
+                        <span>לא נמצאו נכסי מגורים לשנה זו — יש להזין מספר נכס כדי לחשב סכום הנחה</span>
+                    }
+                    @if (_result.UnclassifiedAssets == 1)
+                    {
+                        <span> · נכס אחד ללא סיווג לא נכלל בסכום</span>
+                    }
+                    else if (_result.UnclassifiedAssets > 1)
+                    {
+                        <span> · <strong>@_result.UnclassifiedAssets</strong> נכסים ללא סיווג לא נכללו בסכום</span>
+                    }
+                </p>
+
+                @* A citizen who applied but is not in the billing file: the clerk
+                   has the arnona bill in front of them, so the property number is
+                   taken here. Without it the year row could not be matched by the
+                   next billing import and the decision would hang on a row that
+                   never fills in. *@
+                @if (_result.ResidentialAssets == 0)
+                {
+                    <div class="row">
+                        <div class="field">
+                            <label for="assetnum">מספר נכס:</label>
+                            <input id="assetnum" class="input input-client" type="text"
+                                   inputmode="numeric" maxlength="20"
+                                   @bind="_newAssetNumber" onfocus="this.select()" />
+                        </div>
+                        <div class="field grow">
+                            <label>&nbsp;</label>
+                            <div class="muted" style="padding-top:6px">
+                                הנכס אינו בקובץ החיוב. המספר מופיע בשובר הארנונה, וייקלט
+                                החיוב אליו בקליטה הבאה.
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+
+            <button class="btn btn-primary btn-block" @onclick="() => _showConfirm = true"
+                    disabled="@(_busy || _result is null)">
+                אישור הנחה
+            </button>
+
+            <div class="button-row no-print">
+                <button class="btn" @onclick="PrintAsync" disabled="@(_result is null)">הדפסה</button>
+                <button class="btn" @onclick="ClearAsync">נקה טופס</button>
+                @* Next to the buttons, where the worker is looking when it happens. *@
+                @if (_printMessage is not null)
+                {
+                    <span class="inline-warn">@_printMessage</span>
+                }
+            </div>
+        </section>
+
+    </div>
+
+    <div class="col-side">
+        <section class="card">
+            <h2>מסמכים שהוגשו</h2>
+
+            <label class="check check-all">
+                <input type="checkbox" checked="@_allDocuments" @onchange="ToggleAllDocuments" />
+                <span>סמן הכל</span>
+            </label>
+
+            @foreach (var doc in _documents)
+            {
+                <label class="check" @key="doc.Label">
+                    <input type="checkbox" checked="@doc.Checked"
+                           @onchange="e => doc.Checked = (bool)(e.Value ?? false)" />
+                    <span>@doc.Label</span>
+                </label>
+            }
+        </section>
+    </div>
+</div>
+
+@* ─────────────────────────────────────────────────────────────────────────
+   The document. Hidden on screen, and the only thing that prints — the entry
+   form prints as a form, and what a decision needs is an account of every
+   parameter that produced it: which criteria version and bracket, which code
+   and which version of its rate, the ceiling, the area cap, and each property
+   with its own share of the total.
+   ───────────────────────────────────────────────────────────────────────── *@
+@if (_result is not null && IsConfirmed)
+{
+    <div class="doc print-only">
+
+        <h1 class="doc-title">בדיקת זכאות להנחה בארנונה — מבחן הכנסה</h1>
+
+        <table class="doc-kv">
+            <tbody>
+                <tr><th>מספר לקוח:</th><td>@_clientNumber</td>
+                    <th>שם לקוח:</th><td>@(_client?.ClientName ?? "")</td></tr>
+                <tr><th>שנת כספים:</th><td>@_result.Year</td>
+                    <th>תאריך בקשה:</th><td>@_result.RequestDate.ToString("dd/MM/yy")</td></tr>
+                <tr><th>נערך בידי:</th><td>@_workerName</td>
+                    <th>תאריך הפקה:</th><td>@DateTime.Now.ToString("dd/MM/yy HH:mm")</td></tr>
+            </tbody>
+        </table>
+
+        <h2 class="doc-h2">א. בני המשפחה וההכנסות</h2>
+        @if (_result.ManualFamily && _members.Count == 0)
+        {
+            @* אין רשומה בקובץ רישום האוכלוסין. המסמך אומר זאת במפורש: החלטה
+               שנשענת על הצהרת העובד חייבת להיראות ככזו בתיק. *@
+            <table class="doc-kv">
+                <tbody>
+                    <tr><th>מספר נפשות במשפחה:</th><td>@_result.FamilySize</td>
+                        <th>סה"כ הכנסה:</th><td>@_result.CountedIncome.ToString("N0")</td></tr>
+                    <tr><th>הכנסה ממוצעת לנפש:</th><td colspan="3">@_result.AverageIncome.ToString("N0")</td></tr>
+                </tbody>
+            </table>
+            <p class="doc-note">
+                המשפחה לא נמצאה בקובץ רישום האוכלוסין, ומספר הנפשות וההכנסה הוזנו
+                ידנית בידי העובד/ת על סמך המסמכים שהוצגו.
+            </p>
+        }
+        else
+        {
+        <table class="doc-table">
+            <thead>
+                <tr><th>#</th><th>ת.ז</th><th>שם</th><th>קרבה</th><th>גיל</th><th>בגירות</th>
+                    <th>הכנסה</th><th>נספר</th></tr>
+            </thead>
+            <tbody>
+                @for (int i = 0; i < _members.Count; i++)
+                {
+                    var m = _members[i];
+                    bool halved = m.FullName == _result.HalvedChildName;
+                    <tr>
+                        <td>@(i + 1)</td>
+                        <td>@(m.IsStated ? "—" : m.IdentityCard)</td>
+                        <td>@(m.IsStated ? "" : m.FullName)</td>
+                        <td>@m.Relation</td>
+                        <td>@(m.IsStated ? "—" : m.Age.ToString())</td>
+                        <td>@(m.IsAdult ? "בגיר" : "קטין")</td>
+                        <td>@m.Income.ToString("N0")</td>
+                        <td>
+                            @if (!m.IsAdult)
+                            {
+                                <span>0 — קטין</span>
+                            }
+                            else if (halved)
+                            {
+                                <span>@((m.Income / 2m).ToString("N0")) — מחצית</span>
+                            }
+                            else
+                            {
+                                <span>@m.Income.ToString("N0")</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th colspan="7">סה"כ הכנסה נספרת</th>
+                    <th>@_result.CountedIncome.ToString("N0")</th>
+                </tr>
+                <tr>
+                    <th colspan="7">חלוקה במספר הנפשות (@_result.FamilySize) — הכנסה ממוצעת</th>
+                    <th>@_result.AverageIncome.ToString("N0")</th>
+                </tr>
+            </tfoot>
+        </table>
+        }
+        @if (_result.ManualFamily && _members.Count > 0)
+        {
+            <p class="doc-note">
+                הלקוח נמצא בקובץ רישום האוכלוסין כילד במשק בית אחר בלבד. משק הבית
+                שלו אינו בקובץ: בן/בת הזוג ומספר הילדים הוצהרו בידי העובד/ת על סמך
+                המסמכים שהוצגו, ומספר הנפשות לחישוב הוא @_result.FamilySize.
+            </p>
+        }
+        @if (!_result.ManualFamily)
+        {
+        <p class="doc-note">
+            מתוך @_result.FamilySize נפשות, @_result.AdultCount בגירים.
+            @if (_result.HalvedChildName is not null)
+            {
+                <span>הכנסת @_result.HalvedChildName נספרה במחצית, בהתאם לכלל הילד הבגיר.</span>
+            }
+            else
+            {
+                <span>לא נמצא ילד בגיר, ולכן לא הופחתה אף הכנסה.</span>
+            }
+        </p>
+        }
+
+        <h2 class="doc-h2">ב. קביעת אחוז ההנחה</h2>
+        <table class="doc-kv">
+            <tbody>
+                <tr><th>גרסת קריטריונים בתוקף:</th>
+                    <td>@(_result.CriteriaValidityDate?.ToString("dd/MM/yy") ?? "—")</td>
+                    <th>שורת קריטריון:</th><td>@(_result.CriteriaId?.ToString() ?? "—")</td></tr>
+                <tr><th>מדרגת הכנסה:</th>
+                    <td>@(_result.CriteriaFromAmount?.ToString("N0") ?? "—") – @(_result.CriteriaToAmount?.ToString("N0") ?? "—")</td>
+                    <th>אחוז לפי מבחן הכנסה:</th>
+                    <td>@((_result.UncappedRate * 100).ToString("0.##"))%</td></tr>
+                <tr><th>קוד הנחה:</th>
+                    <td>@(_result.MunicipalDiscountCode?.ToString() ?? "—") @_result.MunicipalDiscountName</td>
+                    <th>גרסת תעריף:</th>
+                    <td>@(_result.RateFrom?.ToString("dd/MM/yy") ?? "—")@(_result.RateUntil is null ? "" : " – " + _result.RateUntil.Value.ToString("dd/MM/yy"))</td></tr>
+                <tr><th>תקרת הנחה:</th>
+                    <td>@(_result.MaximumDiscount is null ? "—" : (_result.MaximumDiscount.Value * 100).ToString("0.##") + "%")</td>
+                    <th>שטח מרבי:</th>
+                    <td>@(_result.MaximumArea?.ToString("N0") ?? "—")</td></tr>
+                <tr class="doc-strong"><th>אחוז הנחה שנקבע:</th>
+                    <td colspan="3">@_result.DisplayRate</td></tr>
+            </tbody>
+        </table>
+        @if (_result.WasCapped)
+        {
+            <p class="doc-note">
+                האחוז לפי מבחן ההכנסה היה @((_result.UncappedRate * 100).ToString("0.##"))%
+                והופחת ל-@((_result.DiscountRate * 100).ToString("0.##"))% בהתאם לתקרה שנקבעה לקוד ההנחה.
+            </p>
+        }
+
+        <h2 class="doc-h2">ג. הנכסים וסכום ההנחה</h2>
+        <table class="doc-table">
+            <thead>
+                <tr><th>מספר נכס</th><th>קוד</th><th>סוג</th><th>שטח</th>
+                    <th>חיוב שנתי</th><th>סכום הנחה</th><th>הערה</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var a in _result.Assets)
+                {
+                    <tr class="@(a.IsResidential ? "" : "doc-muted")">
+                        <td>@a.AssetNumber</td>
+                        <td>@(a.AssetCode?.ToString() ?? "—")</td>
+                        <td>@(a.KindName ?? "—")</td>
+                        <td>@(a.AssetSize?.ToString("N2") ?? "—")</td>
+                        <td>@(a.AnnualBilling?.ToString("N0") ?? "—")</td>
+                        <td>@a.DisplayShare</td>
+                        <td>
+                            @a.ExclusionReason
+                            @if (a.AreaCapped)
+                            {
+                                <span>חושב לפי שטח מרבי</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr class="doc-strong">
+                    <th colspan="5">סה"כ סכום הנחה מחושב (@_result.ResidentialAssets נכסי מגורים)</th>
+                    <th colspan="2">@_result.DisplayComputedDiscount</th>
+                </tr>
+            </tfoot>
+        </table>
+        @if (_result.UnclassifiedAssets > 0)
+        {
+            <p class="doc-note">
+                @(_result.UnclassifiedAssets == 1
+                    ? "נכס אחד ללא סיווג לא נכלל בסכום."
+                    : $"{_result.UnclassifiedAssets} נכסים ללא סיווג לא נכללו בסכום.")
+                יש להשלים את קוד סוג הנכס ולחשב מחדש.
+            </p>
+        }
+
+        @if (_documents.Any(d => d.Checked))
+        {
+            <h2 class="doc-h2">ד. מסמכים שהוצגו</h2>
+            <ul class="doc-list">
+                @foreach (var doc in _documents.Where(d => d.Checked))
+                {
+                    <li>@doc.Label</li>
+                }
+            </ul>
+        }
+
+        <div class="doc-sign">
+            <div><span class="doc-line"></span>חתימת העובד/ת</div>
+            <div><span class="doc-line"></span>מנהל</div>
+        </div>
+    </div>
+}
+
+@if (_showConfirm && _result is not null)
+{
+    <div class="modal-backdrop" @onclick="() => _showConfirm = false"></div>
+    <div class="modal" role="dialog" aria-modal="true">
+        <h3>אישור עדכון</h3>
+        <p>
+            האם לעדכן אחוז הנחה <strong>@_result.DisplayRate</strong>
+            ללקוח <strong>@_clientNumber</strong> לשנת <strong>@_year</strong>?
+        </p>
+        <div class="button-row">
+            <button class="btn btn-primary" @onclick="ConfirmAsync" disabled="@_busy">אישור</button>
+            <button class="btn" @onclick="() => _showConfirm = false">ביטול</button>
+        </div>
+    </div>
+}
+
+@if (_showAddClient)
+{
+    <div class="modal-backdrop" @onclick="() => _showAddClient = false"></div>
+    <div class="modal" role="dialog" aria-modal="true">
+        <h3>הוספת לקוח חדש לשנת @_year</h3>
+        <div class="field">
+            <label>מספר לקוח:</label>
+            <input class="input" @bind="_clientNumber" inputmode="numeric" />
+        </div>
+        <div class="field">
+            <label>שם לקוח:</label>
+            <input class="input" @bind="_newClientName" />
+        </div>
+        @* נדרש: קליטת החיוב מתאימה לפי לקוח + שנה + מספר נכס, ובלעדיו
+           החיוב ייקלט לשורה נפרדת וההחלטה תישאר בלי סכום. *@
+        <div class="field">
+            <label>מספר נכס:</label>
+            <input class="input" @bind="_newClientAsset" inputmode="numeric" maxlength="20" />
+        </div>
+        @* החיוב מתוך השובר שהאזרח מביא - בלעדיו אין סכום הנחה במסמך. *@
+        <div class="field">
+            <label>חיוב שנתי:</label>
+            <input class="input" @bind="_newClientBilling" inputmode="decimal" maxlength="12"
+                   oninput="this.value = this.value.replace(/[^0-9.]/g, '')" />
+        </div>
+        <p class="muted">
+            שני המספרים מופיעים בשובר הארנונה. הנכס נרשם כנכס מגורים.
+            ללא חיוב שנתי לא יופיע סכום הנחה במסמך, עד לקליטת החיוב הבאה.
+        </p>
+        @if (_addClientError is not null)
+        {
+            <p class="inline-warn">@_addClientError</p>
+        }
+        <div class="button-row">
+            <button class="btn btn-primary" @onclick="AddClientAsync" disabled="@_busy">שמירה</button>
+            <button class="btn" @onclick="CancelAddClient">ביטול</button>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed class DocumentItem
+    {
+        public string Label { get; init; } = "";
+        public bool Checked { get; set; }
+    }
+
+    // Same list the desktop form shows.
+    private readonly List<DocumentItem> _documents =
+    [
+        new() { Label = "צילום ת.זהות וספח" },
+        new() { Label = "אישור ב.לאומי על תקופות עיסוק והכנסות" },
+        new() { Label = "שומת מס הכנסה" },
+        new() { Label = "תדפיס אוכלוסין" },
+        new() { Label = "אישור ב.לאומי מעמד לא עובד" },
+        new() { Label = "צילום דפי בנק חודשים 10-12" },
+    ];
+
+    private string _clientNumber = "";
+    private string _newClientName = "";
+
+    /// <summary>מספר הנכס של הלקוח החדש — חובה, ראה AddClientAsync בשירות.</summary>
+    private string _newClientAsset = "";
+
+    /// <summary>
+    /// החיוב השנתי מהשובר. אופציונלי, אך בלעדיו סכום ההנחה במסמך יישאר "—"
+    /// עד שקליטת החיוב תמלא אותו.
+    /// </summary>
+    private string _newClientBilling = "";
+
+    /// <summary>Shown inside the dialog, so the worker reads it where they are typing.</summary>
+    private string? _addClientError;
+    private ClientInfo? _client;
+    private List<FamilyMember> _members = [];
+
+    /// <summary>
+    /// הלקוח נמצא במסד הנתונים אך לא בקובץ רישום האוכלוסין — לא הוא ולא אשתו.
+    /// רק אז מוצגות תיבות מספר הנפשות וההכנסה, והן החלופה היחידה להזנה ידנית.
+    /// </summary>
+    private bool _manualFamily;
+
+    /// <summary>
+    /// הלקוח נמצא בקובץ רק כילד במשק בית אחר. הוא נלקח משם, בן/בת הזוג נוסף
+    /// כשורה שנייה, ומספר הילדים מוצהר — הם אינם בקובץ.
+    /// </summary>
+    private bool _statedHousehold;
+
+    private string _statedChildren = "";
+
+    /// <summary>בני הזוג ועוד הילדים שהוצהרו — המחלק לחישוב ההכנסה הממוצעת.</summary>
+    private int StatedFamilySize =>
+        _members.Count + (int.TryParse(_statedChildren.Trim(), out int kids) && kids > 0 ? kids : 0);
+
+    private string _manualFamilySize = "";
+    private string _manualIncome = "";
+
+    /// <summary>
+    /// תאריך בקשה, as the clerk typed it. Deliberately starts empty and is never
+    /// defaulted to today — the date decides which criteria version and which
+    /// rate version apply, so guessing it would quietly change the entitlement.
+    /// </summary>
+    private string _requestDateText = "";
+
+    /// <summary>
+    /// מספר נכס לאזרח שאינו בקובץ החיוב. נדרש רק אז, ונשמר על שורת
+    /// השנה שנוצרת — כך קליטת החיוב הבאה מתאימה אליה וממלאת אותה.
+    /// </summary>
+    private string _newAssetNumber = "";
+    private ElementReference _requestDateInput;
+
+    private static readonly string[] DateFormats =
+        { "dd/MM/yy", "dd/MM/yyyy", "d/M/yy", "d/M/yyyy" };
+
+    private bool TryGetRequestDate(out DateTime value) =>
+        System.DateTime.TryParseExact(
+            _requestDateText.Trim(), DateFormats,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out value);
+    private EligibilityResult? _result;
+
+    // One year for everything: the annual billing is imported in the first week
+    // of the year, so the year whose criteria we judge by and the year whose
+    // tbYearlyDiscounts rows we read are always the same one.
+    private int _year = DateTime.Today.Year;
+
+    private ElementReference _clientNumberInput;
+    private int _excludedCount;
+    private bool _busy;
+    private bool _allDocuments;
+    private bool _showConfirm;
+
+    /// <summary>
+    /// The result that was saved with אישור הנחה. Held by reference, so any new
+    /// calculation, search, income change or clear - each makes or drops _result -
+    /// leaves nothing confirmed without having to reset a flag in every one of them.
+    /// </summary>
+    private EligibilityResult? _confirmedResult;
+
+    /// <summary>Only a decision that was saved may be printed.</summary>
+    private bool IsConfirmed => _result is not null && ReferenceEquals(_confirmedResult, _result);
+    private bool _showAddClient;
+
+    private string? _error, _warning, _success;
+
+    private List<int> _yearChoices = [DateTime.Today.Year];
+
+    private IEnumerable<int> YearChoices => _yearChoices;
+
+    /// <summary>
+    /// Offer only the years the database actually holds - the ones with imported
+    /// billing rows, plus the newest criteria year - newest first. Opening on a
+    /// year with no data just produces a confusing error on the first click.
+    /// </summary>
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null)
+        {
+            var state = await AuthState;
+            _workerName = state.User.Identity?.Name ?? "";
+
+            // Whether to point at the + button when a client is missing: a worker
+            // without the permission has no + on screen to press.
+            _canAddClient = CanAddClient(state.User);
+        }
+
+        try
+        {
+            int? latestCriteria = await Eligibility.GetLatestCriteriaYearAsync();
+            var clientYears = await Eligibility.GetClientYearsAsync();
+
+            var choices = clientYears
+                .Concat(latestCriteria is int c ? [c] : Array.Empty<int>())
+                .Distinct()
+                .OrderByDescending(y => y)
+                .ToList();
+
+            if (choices.Count > 0)
+            {
+                _yearChoices = choices;
+                // Newest year holding clients - that is the billing year in work.
+                _year = clientYears.Count > 0 ? clientYears[0] : choices[0];
+            }
+        }
+        catch (Exception ex)
+        {
+            _warning = $"לא ניתן לקרוא שנים ממסד הנתונים: {ex.Message}";
+        }
+    }
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    /// <summary>The worker's name, printed on the document as who made the check.</summary>
+    private string _workerName = "";
+
+    /// <summary>Does this worker have the + button? Decides how "not found" is worded.</summary>
+    private bool _canAddClient;
+
+    /// <summary>
+    /// The signed-in worker's tbUsers.ID, stamped on the decision so an approval
+    /// can be traced back to whoever made it. Login puts it in NameIdentifier.
+    /// </summary>
+    private async Task<int?> CurrentUserIdAsync()
+    {
+        if (AuthState is null) return null;
+
+        var state = await AuthState;
+        string? id = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+        return int.TryParse(id, out int userId) ? userId : null;
+    }
+
+    private static bool CanAddClient(System.Security.Claims.ClaimsPrincipal user) =>
+        user.IsInRole("Admin") || user.HasClaim("permission", UserService.AddNewClient);
+
+    private void ClearMessages() => (_error, _warning, _success, _printMessage) = (null, null, null, null);
+
+    /// <summary>Why הדפסה did nothing - shown beside the buttons, not at the top.</summary>
+    private string? _printMessage;
+
+    /// <summary>Cursor starts in the client-number box, like the desktop form did.</summary>
+    /// <summary>Cursor starts in the client-number box, like the desktop form did.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await FocusClientNumberAsync();
+    }
+
+
+    /// <summary>
+    /// Enter leaves the date and moves on to the first income box, the way the
+    /// grids move to the next row. Harmless when no family is loaded yet.
+    /// </summary>
+    private async Task OnRequestDateKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter") return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("window.municipalDiscount.focusSelector", ".input-num");
+        }
+        catch (Exception)
+        {
+            // No income box on the page yet — nothing to move to.
+        }
+    }
+
+    private async Task FocusRequestDateAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("window.municipalDiscount.focusAndSelect", _requestDateInput);
+        }
+        catch (Exception)
+        {
+            // Pre-render, or the element is not in the DOM yet.
+        }
+    }
+
+    private async Task FocusClientNumberAsync()
+    {
+        try
+        {
+            await _clientNumberInput.FocusAsync();
+        }
+        catch (Exception)
+        {
+            // The element is gone (navigation mid-render) — focus is not worth failing over.
+        }
+    }
+
+    private async Task OnClientKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SearchAsync();
+    }
+
+    private void SetIncome(int index, string? raw)
+    {
+        decimal.TryParse(raw, System.Globalization.NumberStyles.Number,
+                         System.Globalization.CultureInfo.InvariantCulture, out decimal value);
+        _members[index].Income = value < 0 ? 0 : value;
+        _result = null;                      // stale once income changes
+    }
+
+    private async Task SearchAsync()
+    {
+        ClearMessages();
+        _result = null;
+        _members = [];
+        _client = null;
+        _excludedCount = 0;
+        _manualFamily = false;
+        _manualFamilySize = "";
+        _manualIncome = "";
+        _statedHousehold = false;
+        _statedChildren = "";
+
+        string clientNumber = _clientNumber.Trim();
+
+        if (string.IsNullOrEmpty(clientNumber))
+        {
+            _error = "אנא הזן מספר לקוח";
+            return;
+        }
+
+        if (!long.TryParse(clientNumber, out _))
+        {
+            _error = "מספר לקוח חייב להיות מספר";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _client = await Eligibility.SearchClientAsync(clientNumber, _year);
+
+            if (_client is null)
+            {
+                _warning = _canAddClient
+                    ? $"לקוח לא נמצא לשנת {_year}, הקם אותו בלחיצה על +"
+                    : $"לקוח לא נמצא לשנת {_year}";
+                return;
+            }
+
+            // Family composition comes from the population registry file, never typed.
+            try
+            {
+                var household = await Registry.GetHouseholdAsync(clientNumber);
+                _members = household.Members;
+                _excludedCount = household.ExcludedCount;
+
+                if (_members.Count == 0)
+                {
+                    _warning = "לא נמצאו בני משפחה פעילים בקובץ רישום אוכלוסין.";
+                    _manualFamily = true;
+                }
+                else if (household.Linkage == HouseholdLinkage.ChildRow)
+                {
+                    // Only he is in the file, on his parents' row. His own
+                    // household is younger than the file: the spouse gets a row
+                    // to type income into, and the children are counted by number.
+                    _statedHousehold = true;
+
+                    _members.Add(new FamilyMember
+                    {
+                        Relation = "בן/בת זוג",
+                        Kind     = RelationKind.Spouse,
+                        IsAdult  = true,
+                        IsStated = true,
+                    });
+
+                    _warning = "הלקוח נמצא בקובץ רק כילד במשק בית אחר. " +
+                               "יש להזין הכנסת בן/בת זוג ומספר ילדים.";
+                }
+                else if (!household.IsVerified)
+                {
+                    // Nothing in the file ties these rows to the client that was
+                    // searched — the worker must not assume they belong together.
+                    _warning = "שים לב: לא ניתן לוודא שנתוני רישום האוכלוסין שייכים ללקוח זה " +
+                               "(אין מספר לקוח בקובץ ואין ת.ז התואמת את מספר הלקוח).";
+                }
+            }
+            catch (FileNotFoundException ex)
+            {
+                _warning = ex.Message;
+                _manualFamily = true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Household not in the file - a couple married since it was
+                // produced, most often. The worker states the household instead.
+                _warning = ex.Message;
+                _manualFamily = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"שגיאה בחיפוש לקוח: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+
+        // The client is on screen; תאריך בקשה is the next thing to type.
+        if (_client is not null) await FocusRequestDateAsync();
+    }
+
+    private async Task CalculateAsync()
+    {
+        ClearMessages();
+        _result = null;
+
+        if (string.IsNullOrWhiteSpace(_clientNumber))
+        {
+            _error = "אנא הזן מספר לקוח";
+            return;
+        }
+
+        int? householdSize = null;
+        var members = _members;
+
+        // Two adults plus the children that were stated - none of them in the file.
+        if (_statedHousehold) householdSize = StatedFamilySize;
+
+        if (_members.Count == 0 && _manualFamily)
+        {
+            if (!int.TryParse(_manualFamilySize.Trim(), out int stated) || stated < 1)
+            {
+                _error = "יש להזין מספר נפשות במשפחה";
+                return;
+            }
+
+            if (!decimal.TryParse(_manualIncome.Trim(), System.Globalization.NumberStyles.Number,
+                                  System.Globalization.CultureInfo.InvariantCulture,
+                                  out decimal income) || income < 0)
+            {
+                _error = "יש להזין סה\"כ הכנסה";
+                return;
+            }
+
+            householdSize = stated;
+
+            // One member carrying the whole household's income: the sum is what
+            // the bracket is chosen by, and the file has no people to list.
+            members =
+            [
+                new FamilyMember
+                {
+                    IdentityCard = _clientNumber.Trim(),
+                    FirstName    = _client?.ClientName ?? "",
+                    Relation     = "מבקש/ת ההנחה",
+                    Kind         = RelationKind.Head,
+                    IsAdult      = true,
+                    Income       = income,
+                }
+            ];
+        }
+        else if (_members.Count == 0)
+        {
+            _error = "אין נתוני משפחה לחישוב. יש לחפש לקוח תחילה.";
+            return;
+        }
+
+        if (!TryGetRequestDate(out DateTime requestDate))
+        {
+            _error = "יש להזין תאריך בקשה תקין בתבנית dd/MM/yy";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (!await Eligibility.IsYearInCriteriaAsync(_year))
+            {
+                _error = $"שנה {_year} לא קיימת בטבלת קריטריונים להנחה. " +
+                         "אנא בחר שנה אחרת או עדכן את הטבלה.";
+                return;
+            }
+
+            _result = await Eligibility.CalculateAsync(
+                _clientNumber.Trim(), members, _year, requestDate, householdSize);
+
+            if (_result.WasCapped)
+            {
+                _warning = $"שיעור ההנחה הופחת ל-{_result.DiscountRate * 100:0.##}% " +
+                           "בהתאם למגבלת ראש העיר.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"שגיאה בחישוב הנחה: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_result is null) return;
+
+        _showConfirm = false;
+        ClearMessages();
+        _busy = true;
+
+        try
+        {
+            if (!TryGetRequestDate(out DateTime requestDate))
+            {
+                _error = "יש להזין תאריך בקשה תקין בתבנית dd/MM/yy";
+                return;
+            }
+
+            // אזרח שאינו בקובץ החיוב — הנכס נוצר כאן, עם המספר שהעובד הזין.
+            string? newAsset = null;
+            if (_result.ResidentialAssets == 0)
+            {
+                newAsset = _newAssetNumber.Trim();
+
+                if (newAsset.Length == 0 || !long.TryParse(newAsset, out _))
+                {
+                    _error = "יש להזין מספר נכס תקין — בלעדיו לא ניתן לשמור את ההחלטה.";
+                    return;
+                }
+            }
+
+            int rows = await Eligibility.ConfirmDiscountAsync(
+                _clientNumber.Trim(), _year, requestDate, _result.DiscountRate,
+                _result.MunicipalDiscountCode, _result.MaximumArea, await CurrentUserIdAsync(),
+                newAsset);
+
+            if (rows > 0)
+            {
+                _confirmedResult = _result;
+                _success = newAsset is null
+                    ? $"ההנחה נשמרה ל-{rows} נכסי מגורים · {_result.DisplayComputedDiscount}"
+                    : $"נוצר נכס {newAsset} וההחלטה נשמרה. סכום ההנחה יחושב לאחר קליטת החיוב.";
+            }
+            else
+            {
+                _warning = "לא נמצאו נכסי מגורים לעדכון לשנה זו";
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"שגיאה בעדכון אחוז הנחה: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void CancelAddClient()
+    {
+        _showAddClient = false;
+        _addClientError = null;
+    }
+
+    /// <summary>
+    /// Creates the citizen and the year row holding the property number, then
+    /// searches for them - so the worker lands on the loaded client and can go
+    /// straight on to the family and the income.
+    /// </summary>
+    private async Task AddClientAsync()
+    {
+        ClearMessages();
+        _addClientError = null;
+
+        string clientNumber = _clientNumber.Trim();
+        string clientName   = _newClientName.Trim();
+        string assetNumber  = _newClientAsset.Trim();
+        string billingText  = _newClientBilling.Trim();
+
+        if (clientNumber.Length == 0 || !long.TryParse(clientNumber, out _))
+        {
+            _addClientError = "יש להזין מספר לקוח תקין";
+            return;
+        }
+
+        if (clientName.Length == 0)
+        {
+            _addClientError = "יש להזין שם לקוח";
+            return;
+        }
+
+        // Required, and for the same reason the desktop demands it: without a
+        // property number the billing import can never match this row.
+        if (assetNumber.Length == 0 || !long.TryParse(assetNumber, out _))
+        {
+            _addClientError = "יש להזין מספר נכס תקין — בלעדיו החיוב השנתי לא יתחבר ללקוח";
+            return;
+        }
+
+        decimal? annualBilling = null;
+        if (billingText.Length > 0)
+        {
+            if (!decimal.TryParse(billingText, System.Globalization.NumberStyles.Number,
+                                  System.Globalization.CultureInfo.InvariantCulture,
+                                  out decimal billing) || billing < 0)
+            {
+                _addClientError = "חיוב שנתי חייב להיות מספר";
+                return;
+            }
+
+            annualBilling = billing;
+        }
+
+        _busy = true;
+        try
+        {
+            bool added = await Eligibility.AddClientAsync(
+                clientNumber, clientName, assetNumber, _year, annualBilling);
+
+            if (!added)
+            {
+                _addClientError = $"לקוח {clientNumber} כבר קיים לשנת {_year}";
+                return;
+            }
+
+            _showAddClient = false;
+            _newClientName = "";
+            _newClientAsset = "";
+            _newClientBilling = "";
+
+            await SearchAsync();
+
+            // SearchAsync clears the messages, so the confirmation is set after it -
+            // unless the search itself had something more important to say.
+            if (_error is null && _warning is null)
+                _success = $"הלקוח נוסף לשנת {_year} עם נכס {assetNumber}";
+        }
+        catch (Exception ex)
+        {
+            _addClientError = $"שגיאה בהוספת לקוח: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ToggleAllDocuments(ChangeEventArgs e)
+    {
+        _allDocuments = (bool)(e.Value ?? false);
+        foreach (var doc in _documents) doc.Checked = _allDocuments;
+    }
+
+    /// <summary>
+    /// How the asset's share was reached, in numbers the worker can check by hand:
+    /// billing × rate, or billing ÷ size × maximum area × rate when pro-rated.
+    /// </summary>
+    private string ShareFormula(EligibilityAssetLine a)
+    {
+        if (_result is null || a.Share is null || a.AnnualBilling is null) return "";
+
+        string rate = $"{_result.DiscountRate * 100:0.##}%";
+
+        return a.AreaCapped
+            ? $"{a.AnnualBilling.Value:N0} ÷ {a.AssetSize:N2} × {_result.MaximumArea:N0} × {rate}"
+            : $"{a.AnnualBilling.Value:N0} × {rate}";
+    }
+
+    /// <summary>
+    /// Returns as soon as the dialog opens - see printDocument in app.js. Awaiting
+    /// window.print itself timed out while the PDF was being saved and killed the page.
+    /// </summary>
+    private async Task PrintAsync()
+    {
+        if (!IsConfirmed)
+        {
+            ClearMessages();
+            _printMessage = "קודם אשר ההנחה";
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("window.municipalDiscount.printDocument");
+        }
+        catch (Exception ex)
+        {
+            _error = $"שגיאה בפתיחת ההדפסה: {ex.Message}";
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        ClearMessages();
+        _clientNumber = "";
+        _newClientName = "";
+        _newClientAsset = "";
+        _newClientBilling = "";
+        _addClientError = null;
+        _client = null;
+        _members = [];
+        _result = null;
+        _excludedCount = 0;
+        _manualFamily = false;
+        _manualFamilySize = "";
+        _manualIncome = "";
+        _statedHousehold = false;
+        _statedChildren = "";
+        _allDocuments = false;
+        foreach (var doc in _documents) doc.Checked = false;
+
+        await FocusClientNumberAsync();
+    }
+}

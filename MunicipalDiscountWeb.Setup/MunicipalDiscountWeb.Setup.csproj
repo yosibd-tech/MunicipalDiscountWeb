@@ -1,0 +1,36 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MunicipalDiscountWeb.Setup</RootNamespace>
+    <AssemblyName>MunicipalDiscountWeb.Setup</AssemblyName>
+
+    <!-- Creating a folder under C:\, setting its permissions, registering a
+         Windows service and opening a firewall port all need elevation. The
+         manifest makes Windows ask for it when the app starts, instead of the
+         install failing halfway through. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The web app's own encryptor, linked rather than copied: the Entropy
+         value must stay identical or the password it writes cannot be read
+         back by the app that has to use it. -->
+    <Compile Include="..\MunicipalDiscountWeb\Classes\SecretProtector.cs" Link="SecretProtector.cs" />
+
+    <!-- MonicipalYBD encrypts with its OWN entropy ("MonicipalYBD-v1"), so its
+         password cannot be the web app's value - its encryptor is linked too,
+         from the neighbouring repo, for the same reason as above. -->
+    <Compile Include="..\..\MonicipalYBD\Classes\Security\SecretProtector.cs" Link="YbdSecretProtector.cs" />
+  </ItemGroup>
+
+</Project>

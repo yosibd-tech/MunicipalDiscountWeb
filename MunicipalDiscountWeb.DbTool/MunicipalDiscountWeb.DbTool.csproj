@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Developer tool: applies the numbered database scripts to a database
+       with the installer's own DatabaseMigrator (same rules, same record in
+       tbDbSchemaVersions). Run via MonicipalYBD\Database\apply_migrations.cmd. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MunicipalDiscountWeb.Setup\MunicipalDiscountWeb.Setup.csproj" />
+  </ItemGroup>
+
+</Project>

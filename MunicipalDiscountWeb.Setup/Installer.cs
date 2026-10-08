@@ -503,8 +503,37 @@ public class Installer
     }
 
     private static string ConnectionString(InstallOptions o) =>
-        $"Server={o.SqlServer};Database={o.SqlDatabase};User Id={o.SqlUser};" +
-        $"Password={o.SqlPassword};Encrypt=False;Trust Server Certificate=True";
+        ConnectionStringFor(o.SqlServer, o.SqlDatabase, o.SqlUser, o.SqlPassword);
+
+    public static string ConnectionStringFor(string server, string database, string user, string password) =>
+        $"Server={server};Database={database};User Id={user};" +
+        $"Password={password};Encrypt=False;Trust Server Certificate=True";
+
+    /// <summary>
+    /// User "admin" / password "admin", active and admin — created when
+    /// missing. The apps no longer create a default user themselves (the
+    /// database comes from the installer's scripts), so this is the way back
+    /// in when nobody can log in. Returns true when the user was created.
+    /// </summary>
+    public static bool ResetAdmin(string connectionString)
+    {
+        const string sql = @"
+            IF EXISTS (SELECT 1 FROM tbUsers WHERE Username = N'admin')
+            BEGIN
+                UPDATE tbUsers SET Password = N'admin', IsAdmin = 1, IsActive = 1 WHERE Username = N'admin';
+                SELECT 0;
+            END
+            ELSE
+            BEGIN
+                INSERT INTO tbUsers (Username, Password, FullName, IdentityCard, IsAdmin, IsActive)
+                VALUES (N'admin', N'admin', N'מנהל מערכת', N'000000000', 1, 1);
+                SELECT 1;
+            END";
+        using var conn = new SqlConnection(connectionString);
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return Convert.ToInt32(cmd.ExecuteScalar()) == 1;
+    }
 
     /// <summary>
     /// Records the registry folder in tbMainParameters, which is what the app

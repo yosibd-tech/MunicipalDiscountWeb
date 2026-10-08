@@ -67,6 +67,27 @@ public class SetupForm : Form
         Dock = DockStyle.Fill,
     };
 
+    /// <summary>
+    /// The database on its own: create it if missing, run the scripts it has
+    /// not had, verify it — without installing or copying any app. For a new
+    /// municipality before the apps, a repair, or a check that it is complete.
+    /// </summary>
+    private readonly Button _migrateDatabase = new()
+    {
+        Text = "יצירה / עדכון מסד נתונים",
+        Height = 26,
+    };
+
+    /// <summary>
+    /// Last resort when nobody can log in (every admin deleted, or the admin
+    /// password lost): user "admin" with password "admin", active and admin.
+    /// </summary>
+    private readonly Button _resetAdmin = new()
+    {
+        Text = "איפוס משתמש admin",
+        Height = 26,
+    };
+
     private readonly CheckBox _installDesktop = new()
     {
         Text = "להתקין גם את אפליקציית שולחן העבודה (למנהל)",
@@ -155,6 +176,8 @@ public class SetupForm : Form
             _sqlPassword.UseSystemPasswordChar = !_showPassword.Checked;
 
         _testDatabase.Click += OnTestDatabaseClick;
+        _migrateDatabase.Click += OnMigrateDatabaseClick;
+        _resetAdmin.Click += OnResetAdminClick;
 
         _useExistingPassword.CheckedChanged += (_, _) =>
         {
@@ -323,7 +346,14 @@ public class SetupForm : Form
         _testDatabase.Margin = new Padding(0, 0, 12, 0);
         _showPassword.Margin = new Padding(0, 5, 0, 0);
 
+        _migrateDatabase.AutoSize = true;
+        _migrateDatabase.Margin = new Padding(0, 0, 12, 0);
+        _resetAdmin.AutoSize = true;
+        _resetAdmin.Margin = new Padding(0, 0, 12, 0);
+
         databaseTools.Controls.Add(_testDatabase);
+        databaseTools.Controls.Add(_migrateDatabase);
+        databaseTools.Controls.Add(_resetAdmin);
         databaseTools.Controls.Add(_showPassword);
 
         grid.Controls.Add(databaseTools, 1, grid.RowCount);
@@ -508,6 +538,109 @@ public class SetupForm : Form
             _install.Enabled = true;
             Cursor = Cursors.Default;
         }
+    }
+
+    /// <summary>
+    /// The database part on its own (DatabaseMigrator) — no app is installed.
+    /// Same step the full install runs first.
+    /// </summary>
+    private async void OnMigrateDatabaseClick(object? sender, EventArgs e)
+    {
+        if (!ReadDatabaseFields(out string server, out string database, out string user, out string password))
+            return;
+
+        _log.Clear();
+        _logHost.Height = LogHeightRunning;
+        SetDatabaseButtons(false);
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            Step("יצירה / עדכון של מסד הנתונים");
+            var r = await Task.Run(() => new DatabaseMigrator(Log)
+                .Run(server, database, user, password, _migrationsFolder, Installer.PackageVersion));
+
+            string what = r.Created ? "מסד הנתונים נוצר ונבנה במלואו."
+                        : r.Applied.Count > 0 ? $"הורצו {r.Applied.Count} סקריפטים חדשים."
+                        : "מסד הנתונים כבר מעודכן.";
+            MessageBox.Show(this, $"{what}\n\nמסד הנתונים שלם ותואם לגרסה {Installer.PackageVersionDisplay}.",
+                "מסד נתונים", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex)
+        {
+            Log("שגיאה: " + ex.Message);
+            MessageBox.Show(this, Installer.ExplainSqlError(ex, server, database), "מסד נתונים",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch (Exception ex)
+        {
+            Log("שגיאה: " + ex.Message);
+            MessageBox.Show(this, ex.Message, "מסד נתונים", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            SetDatabaseButtons(true);
+            Cursor = Cursors.Default;
+        }
+    }
+
+    private void OnResetAdminClick(object? sender, EventArgs e)
+    {
+        if (!ReadDatabaseFields(out string server, out string database, out string user, out string password))
+            return;
+
+        if (MessageBox.Show(this,
+                "המשתמש admin יוגדר עם הסיסמה admin, כפעיל וכמנהל מערכת.\n" +
+                "(אם הוא לא קיים — ייווצר.) יש להחליף את הסיסמה מיד אחרי הכניסה.\n\nלהמשיך?",
+                "איפוס משתמש admin", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            bool created = Installer.ResetAdmin(Installer.ConnectionStringFor(server, database, user, password));
+            MessageBox.Show(this,
+                (created ? "המשתמש admin נוצר." : "המשתמש admin אופס.") +
+                "\n\nכניסה: admin / admin — ויש להחליף סיסמה ב\"משתמשים והרשאות\".",
+                "איפוס משתמש admin", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex)
+        {
+            MessageBox.Show(this, Installer.ExplainSqlError(ex, server, database), "איפוס משתמש admin",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    // The database fields as typed (password from the box or the saved file).
+    private bool ReadDatabaseFields(out string server, out string database, out string user, out string password)
+    {
+        server = _sqlServer.Text.Trim();
+        database = _sqlDatabase.Text.Trim();
+        user = _sqlUser.Text.Trim();
+        password = "";
+        try
+        {
+            password = CurrentPassword();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "סיסמה", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        string? missing = MissingDatabaseField(server, database, user, password);
+        if (missing is not null)
+        {
+            Refuse($"חסר נתון: {missing}");
+            return false;
+        }
+        return true;
+    }
+
+    private void SetDatabaseButtons(bool enabled)
+    {
+        _testDatabase.Enabled = enabled;
+        _migrateDatabase.Enabled = enabled;
+        _resetAdmin.Enabled = enabled;
+        _install.Enabled = enabled;
     }
 
     /// <summary>

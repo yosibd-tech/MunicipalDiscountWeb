@@ -82,6 +82,12 @@ if ($unscripted) {
 }
 Write-Host "Database check: all $($devObjects.Count) objects in $DevDatabase have a script ($($scriptFiles.Count) scripts)." -ForegroundColor Green
 
+# Every app is told the last script it needs; at startup it refuses a database
+# that hasn't had it (DbVersionCheck). Nobody has to update this by hand.
+$requiredDbScript = ($scriptFiles | Select-Object -Last 1).Name
+$versionArgs += "-p:RequiredDbScript=$requiredDbScript"
+Write-Host "Apps require database script: $requiredDbScript" -ForegroundColor Green
+
 function Publish([string]$title, [string]$project, [string]$target, [string[]]$extra) {
     Write-Host ""
     Write-Host "=== $title ===" -ForegroundColor Cyan

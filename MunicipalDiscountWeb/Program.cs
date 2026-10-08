@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using MunicipalDiscountWeb.Classes;
 using MunicipalDiscountWeb.Components;
 using MunicipalDiscountWeb.Services;
 
@@ -55,6 +56,29 @@ builder.Services.AddScoped<IRegistryFileSource>(sp =>
 });
 
 var app = builder.Build();
+
+// The database must be the version this build needs; the site never changes
+// it (the installer does). On a mismatch every request gets the reason instead
+// of a page that would fail half-way.
+DbVersionCheck.Run();
+if (DbVersionCheck.Warning != null)
+    app.Logger.LogWarning("{Warning}", DbVersionCheck.Warning);
+if (DbVersionCheck.BlockingProblem != null)
+{
+    app.Logger.LogError("Database check failed: {Problem}", DbVersionCheck.BlockingProblem);
+    app.Run(async ctx =>
+    {
+        ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        ctx.Response.ContentType = "text/html; charset=utf-8";
+        await ctx.Response.WriteAsync(
+            "<!DOCTYPE html><html dir='rtl' lang='he'><head><meta charset='utf-8'><title>האתר אינו זמין</title></head>" +
+            "<body style='font-family:Arial,sans-serif;margin:40px'><h2>האתר אינו זמין כרגע</h2><p>" +
+            System.Net.WebUtility.HtmlEncode(DbVersionCheck.BlockingProblem) +
+            "</p><p>לפנות למנהל המערכת.</p></body></html>");
+    });
+    app.Run();
+    return;
+}
 
 if (!app.Environment.IsDevelopment())
 {

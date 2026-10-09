@@ -970,10 +970,12 @@ public class Installer
     /// </summary>
     private static readonly (string Name, string Flag, string Time, string? Days)[] YbdTasks =
     {
+        // In this order: report 24 builds the rows, the arrangements (154) are
+        // written onto them, then the bank answers (376), the reports last.
+        ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "17:00", null),
+        ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "17:30", null),
+        ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "18:00", null),
         ("MonicipalYBD - Daily Reports",               "--generate-lists",           "18:40", null),
-        ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "19:00", null),
-        ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "20:00", null),
-        ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "21:00", null),
         ("MonicipalYBD - גיבוי שבועי",                 "--backup",                   "13:00", "SUN"),
     };
 

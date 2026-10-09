@@ -42,7 +42,7 @@ internal static class YbdAgentJobs
     /// current command and schedule.
     /// </summary>
     public static void Create(string connectionString, string exe, string account, string password,
-                              IEnumerable<(string Name, string Flag, string Time)> tasks,
+                              IEnumerable<(string Name, string Flag, string Time, string? Days)> tasks,
                               Action<string> log)
     {
         if (Convert.ToInt32(Scalar(connectionString, "SELECT IS_SRVROLEMEMBER('sysadmin');")) != 1)
@@ -71,10 +71,13 @@ internal static class YbdAgentJobs
                            WHERE p.name = N'{ProxyName}' AND ps.subsystem_id = 3)
                 EXEC msdb.dbo.sp_grant_proxy_to_subsystem @proxy_name = N'{ProxyName}', @subsystem_id = 3;");
 
-        foreach (var (name, flag, time) in tasks)
+        foreach (var (name, flag, time, days) in tasks)
         {
             var t = TimeSpan.Parse(time);
             int start = t.Hours * 10000 + t.Minutes * 100;
+            // Daily (4), or weekly (8) on Sunday — the only weekly run is the backup.
+            int freqType = days == null ? 4 : 8;
+            int recurrence = days == null ? 0 : 1;
             Execute(connectionString, $@"
                 DECLARE @jid UNIQUEIDENTIFIER = (SELECT job_id FROM msdb.dbo.sysjobs WHERE name = @name);
                 IF @jid IS NULL
@@ -86,7 +89,8 @@ internal static class YbdAgentJobs
                          @subsystem = N'CmdExec', @command = @cmd, @proxy_name = N'{ProxyName}',
                          @cmdexec_success_code = 0, @on_success_action = 1, @on_fail_action = 2;
                     EXEC msdb.dbo.sp_add_jobschedule @job_id = @jid, @name = @name, @enabled = 1,
-                         @freq_type = 4, @freq_interval = 1, @active_start_time = @t;
+                         @freq_type = @ft, @freq_interval = 1, @freq_recurrence_factor = @rf,
+                         @active_start_time = @t;
                     EXEC msdb.dbo.sp_add_jobserver @job_id = @jid, @server_name = N'(local)';
                 END
                 ELSE
@@ -97,16 +101,46 @@ internal static class YbdAgentJobs
                                         WHERE job_id = @jid ORDER BY schedule_id);
                     IF @sid IS NULL
                         EXEC msdb.dbo.sp_add_jobschedule @job_id = @jid, @name = @name, @enabled = 1,
-                             @freq_type = 4, @freq_interval = 1, @active_start_time = @t;
+                             @freq_type = @ft, @freq_interval = 1, @freq_recurrence_factor = @rf,
+                             @active_start_time = @t;
                     ELSE
-                        EXEC msdb.dbo.sp_update_schedule @schedule_id = @sid, @freq_type = 4,
-                             @freq_interval = 1, @freq_recurrence_factor = 0, @active_start_time = @t;
+                        EXEC msdb.dbo.sp_update_schedule @schedule_id = @sid, @freq_type = @ft,
+                             @freq_interval = 1, @freq_recurrence_factor = @rf, @active_start_time = @t;
                 END",
-                ("@name", name), ("@flag", flag), ("@cmd", $"\"{exe}\" {flag}"), ("@t", start));
-            log($"{time}  {name}");
+                ("@name", name), ("@flag", flag), ("@cmd", $"\"{exe}\" {flag}"), ("@t", start),
+                ("@ft", freqType), ("@rf", recurrence));
+            log($"{time}  {name}{(days == null ? "" : " (שבועי, יום ראשון)")}");
         }
+
+        // The catch-up job (MonicipalYBD's CatchUp): each time SQL Server Agent
+        // starts — i.e. the computer starts — it runs the jobs missed while the
+        // computer was off. Agent does not do that by itself.
+        Execute(connectionString, $@"
+            IF NOT EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name = @name)
+            BEGIN
+                DECLARE @jid UNIQUEIDENTIFIER;
+                DECLARE @owner SYSNAME = SUSER_SNAME(0x01);
+                EXEC msdb.dbo.sp_add_job @job_name = @name, @enabled = 1,
+                     @description = N'--catch-up: runs the jobs missed while the computer was off',
+                     @owner_login_name = @owner, @job_id = @jid OUTPUT;
+                EXEC msdb.dbo.sp_add_jobstep @job_id = @jid, @step_id = 1, @step_name = N'run',
+                     @subsystem = N'CmdExec', @command = @cmd, @proxy_name = N'{ProxyName}',
+                     @cmdexec_success_code = 0, @on_success_action = 1, @on_fail_action = 2;
+                EXEC msdb.dbo.sp_add_jobschedule @job_id = @jid, @name = @name, @enabled = 1,
+                     @freq_type = 64;   -- when SQL Server Agent starts
+                EXEC msdb.dbo.sp_add_jobserver @job_id = @jid, @server_name = N'(local)';
+            END
+            ELSE
+                EXEC msdb.dbo.sp_update_jobstep @job_name = @name, @step_id = 1,
+                     @command = @cmd, @proxy_name = N'{ProxyName}';",
+            ("@name", CatchUpJobName), ("@cmd", $"\"{exe}\" --catch-up"));
+        log($"בהפעלת המחשב  {CatchUpJobName}");
+
         log($"המשימות ירוצו ב-SQL Server Agent בשם {account}, גם כשאיש אינו מחובר");
     }
+
+    /// <summary>Same name as MonicipalYBD's CatchUp.JobName.</summary>
+    public const string CatchUpJobName = "MonicipalYBD - השלמת ריצות";
 
     // ---- SQL Server Agent service ----------------------------------------
 

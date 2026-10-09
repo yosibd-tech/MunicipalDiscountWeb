@@ -390,7 +390,7 @@ public class SetupForm : Form
         grid.RowCount++;
 
         AddRow(grid, "חשבון Windows להרצה:", _taskAccount);
-        AddRow(grid, "סיסמת החשבון:", _taskPassword);
+        AddRow(grid, "סיסמת החשבון (לא לחשבון הייעודי):", _taskPassword);
         _taskPassword.UseSystemPasswordChar = true;
 
         _createYbdTasks.Enabled = false;
@@ -499,8 +499,10 @@ public class SetupForm : Form
         _ybdSource.Text = Directory.Exists(ybdBeside) ? ybdBeside : @"C:\MonicipalYBD\app";
         _ybdTarget.Text = @"C:\MonicipalYBD\app";
 
-        // Whoever runs the installer - normally the manager, whose machine it is.
-        _taskAccount.Text = $@"{Environment.UserDomainName}\{Environment.UserName}";
+        // A dedicated account the installer creates (YbdRunnerAccount), not the
+        // manager's own: the PC stays when the manager leaves, the account must
+        // too. A personal account can still be typed in (then with its password).
+        _taskAccount.Text = YbdRunnerAccount.Name;
     }
 
     // ── running it ────────────────────────────────────────────────────────
@@ -779,10 +781,13 @@ public class SetupForm : Form
             return Refuse("יש להזין תיקיות לאפליקציית הגביה, או לבטל את הסימון");
         }
 
-        if (options.CreateYbdTasks &&
-            (options.TaskAccount.Length == 0 || options.TaskPassword.Length == 0))
+        // The dedicated account gets its password from the installer; any other
+        // account needs its own.
+        if (options.CreateYbdTasks && !YbdRunnerAccount.IsDedicated(options.TaskAccount) &&
+            options.TaskPassword.Length == 0)
         {
-            return Refuse("למשימות המתוזמנות יש להזין חשבון Windows וסיסמה, או לבטל את הסימון");
+            return Refuse($"לחשבון {options.TaskAccount} יש להזין סיסמה " +
+                          $"(או להשאיר {YbdRunnerAccount.Name} — חשבון ייעודי שההתקנה יוצרת, ללא סיסמה)");
         }
 
         return true;

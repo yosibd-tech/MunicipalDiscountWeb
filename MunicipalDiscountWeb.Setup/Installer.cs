@@ -912,8 +912,7 @@ public class Installer
     }
 
     /// <summary>
-    /// Only UPDATE: MonicipalYBD seeds its own rows on first start, with
-    /// defaults that already point beside its exe - so a missing row is fine.
+    /// Only UPDATE: the rows come from the database scripts (0002 and later).
     /// </summary>
     private void SetYbdSetting(SqlConnection conn, string key, string value)
     {
@@ -962,19 +961,75 @@ public class Installer
     // ── 12. the collection app's scheduled tasks ──────────────────────────
 
     /// <summary>
-    /// The four nightly runs, at the times they had on the development machine
-    /// (registered there through the app's תיזמון משימות screen).
+    /// The four nightly runs, at the times they had on the development machine,
+    /// and the weekly database backup (Days = "SUN"; null = every day).
+    /// Keep in sync with MonicipalYBD's ScheduledTaskManager.StandardTasks.
     ///
     /// Names keep the "MonicipalYBD - " prefix: that is how the app's own
     /// תיזמון משימות screen finds them.
     /// </summary>
-    private static readonly (string Name, string Flag, string Time)[] YbdTasks =
+    private static readonly (string Name, string Flag, string Time, string? Days)[] YbdTasks =
     {
-        ("MonicipalYBD - Daily Reports",               "--generate-lists",           "18:40"),
-        ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "19:00"),
-        ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "20:00"),
-        ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "21:00"),
+        ("MonicipalYBD - Daily Reports",               "--generate-lists",           "18:40", null),
+        ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "19:00", null),
+        ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "20:00", null),
+        ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "21:00", null),
+        ("MonicipalYBD - גיבוי שבועי",                 "--backup",                   "13:00", "SUN"),
     };
+
+    /// <summary>
+    /// The account the runs use and what it may touch. The dedicated account
+    /// (YbdRunnerAccount — the default) is created here with a fresh password;
+    /// it needs a Python installed for all users, not inside one person's
+    /// profile. Then: Modify on the app's data folder, read on the population
+    /// registry (the weekly backup zips it), and Modify for SQL Server itself
+    /// on the backup folder (BACKUP DATABASE writes the file as the service).
+    /// </summary>
+    private void PrepareRunAccount(InstallOptions o)
+    {
+        const string DataRoot = @"C:\MonicipalYBD";
+
+        if (YbdRunnerAccount.IsDedicated(o.TaskAccount))
+        {
+            using (var conn = new SqlConnection(ConnectionString(o)))
+            {
+                conn.Open();
+                using var cmd = new SqlCommand(
+                    "SELECT [Value] FROM tbGAppSettings WHERE [Key] = N'PythonExePath'", conn);
+                string python = cmd.ExecuteScalar() as string ?? "";
+                if (python.StartsWith(@"C:\Users\", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        $"Python מותקן בתוך תיקיית משתמש ({python}), ולכן חשבון ההרצה {YbdRunnerAccount.Name} לא יוכל להשתמש בו.\n" +
+                        "יש להתקין את Python מחדש עם הסימון \"Install for all users\" ולהריץ את ההתקנה שוב.");
+            }
+
+            var (account, password) = YbdRunnerAccount.Ensure(_log);
+            o.TaskAccount = account;
+            o.TaskPassword = password;
+        }
+
+        YbdRunnerAccount.Grant(o.TaskAccount, DataRoot, FileSystemRights.Modify, _log);
+        if (Directory.Exists(o.RegistryFolder))
+            YbdRunnerAccount.Grant(o.TaskAccount, o.RegistryFolder, FileSystemRights.ReadAndExecute, _log);
+
+        using (var conn = new SqlConnection(ConnectionString(o)))
+        {
+            conn.Open();
+            using var cmd = new SqlCommand(
+                "SELECT (SELECT [Value] FROM tbGAppSettings WHERE [Key] = N'BackupDir'), " +
+                "(SELECT TOP 1 service_account FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server (%')", conn);
+            using var rd = cmd.ExecuteReader();
+            if (rd.Read())
+            {
+                string backupDir = rd.IsDBNull(0) || rd.GetString(0).Length == 0
+                    ? Path.Combine(DataRoot, "Backups") : rd.GetString(0);
+                string? service = rd.IsDBNull(1) ? null : rd.GetString(1);
+                Directory.CreateDirectory(backupDir);
+                if (service is not null && !service.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase))
+                    YbdRunnerAccount.Grant(service, backupDir, FileSystemRights.Modify, _log);
+            }
+        }
+    }
 
     /// <summary>
     /// Registered through the Task Scheduler's own COM interface rather than
@@ -1002,12 +1057,15 @@ public class Installer
         // SQL Server Standard and up, on this computer: the runs are SQL Server
         // Agent jobs (user's decision, 2026-10-08) — and Windows tasks of the
         // same names are removed, or every action would run twice.
+        _step("חשבון ההרצה של המשימות המתוזמנות");
+        PrepareRunAccount(o);
+
         string cs = ConnectionString(o);
         if (YbdAgentJobs.ServerHasAgent(cs))
         {
             _step("יצירת משימות מתוזמנות ב-SQL Server Agent");
             YbdAgentJobs.Create(cs, exe, o.TaskAccount, o.TaskPassword, YbdTasks, _log);
-            foreach (var (name, _, _) in YbdTasks)
+            foreach (var (name, _, _, _) in YbdTasks)
             {
                 try { root.DeleteTask(name, 0); _log($"נמחקה משימת Windows ישנה: {name}"); }
                 catch { /* there was none */ }
@@ -1017,9 +1075,9 @@ public class Installer
 
         _step("יצירת משימות מתוזמנות לאפליקציית הגביה");
 
-        foreach (var (name, flag, time) in YbdTasks)
+        foreach (var (name, flag, time, days) in YbdTasks)
         {
-            string xml = YbdTaskXml(exe, flag, time, o.TaskAccount);
+            string xml = YbdTaskXml(exe, flag, time, days, o.TaskAccount);
 
             try
             {
@@ -1039,7 +1097,7 @@ public class Installer
         _log($"המשימות ירוצו תחת {o.TaskAccount}, גם כשאיש אינו מחובר");
     }
 
-    private static string YbdTaskXml(string exe, string flag, string time, string account)
+    private static string YbdTaskXml(string exe, string flag, string time, string? days, string account)
     {
         static string Esc(string s) => System.Security.SecurityElement.Escape(s) ?? "";
 
@@ -1058,7 +1116,9 @@ public class Installer
                 <CalendarTrigger>
                   <StartBoundary>{start}</StartBoundary>
                   <Enabled>true</Enabled>
-                  <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+                  {(days == null
+                      ? "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>"
+                      : "<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Sunday /></DaysOfWeek></ScheduleByWeek>")}
                 </CalendarTrigger>
               </Triggers>
               <Principals>

@@ -986,8 +986,6 @@ public class Installer
     /// </summary>
     private void CreateYbdTasks(InstallOptions o)
     {
-        _step("יצירת משימות מתוזמנות לאפליקציית הגביה");
-
         const int CreateOrUpdate = 6;       // TASK_CREATE_OR_UPDATE
         const int LogonPassword = 1;        // TASK_LOGON_PASSWORD
 
@@ -1000,6 +998,24 @@ public class Installer
         dynamic scheduler = Activator.CreateInstance(schedulerType)!;
         scheduler.Connect();
         dynamic root = scheduler.GetFolder("\\");
+
+        // SQL Server Standard and up, on this computer: the runs are SQL Server
+        // Agent jobs (user's decision, 2026-10-08) — and Windows tasks of the
+        // same names are removed, or every action would run twice.
+        string cs = ConnectionString(o);
+        if (YbdAgentJobs.ServerHasAgent(cs))
+        {
+            _step("יצירת משימות מתוזמנות ב-SQL Server Agent");
+            YbdAgentJobs.Create(cs, exe, o.TaskAccount, o.TaskPassword, YbdTasks, _log);
+            foreach (var (name, _, _) in YbdTasks)
+            {
+                try { root.DeleteTask(name, 0); _log($"נמחקה משימת Windows ישנה: {name}"); }
+                catch { /* there was none */ }
+            }
+            return;
+        }
+
+        _step("יצירת משימות מתוזמנות לאפליקציית הגביה");
 
         foreach (var (name, flag, time) in YbdTasks)
         {

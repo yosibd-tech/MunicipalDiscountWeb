@@ -983,9 +983,10 @@ public class Installer
     /// The account the runs use and what it may touch. The dedicated account
     /// (YbdRunnerAccount — the default) is created here with a fresh password;
     /// it needs a Python installed for all users, not inside one person's
-    /// profile. Then: Modify on the app's data folder, read on the population
-    /// registry (the weekly backup zips it), and Modify for SQL Server itself
-    /// on the backup folder (BACKUP DATABASE writes the file as the service).
+    /// profile. Then: Modify on the app's data folder, and Modify for SQL Server
+    /// itself on the backup folder (BACKUP DATABASE writes the file as the
+    /// service). No access to the population registry: it is never backed up
+    /// (user, 2026-10-10), and nothing the runs do needs it.
     /// </summary>
     private void PrepareRunAccount(InstallOptions o)
     {
@@ -1011,8 +1012,6 @@ public class Installer
         }
 
         YbdRunnerAccount.Grant(o.TaskAccount, DataRoot, FileSystemRights.Modify, _log);
-        if (Directory.Exists(o.RegistryFolder))
-            YbdRunnerAccount.Grant(o.TaskAccount, o.RegistryFolder, FileSystemRights.ReadAndExecute, _log);
 
         using (var conn = new SqlConnection(ConnectionString(o)))
         {

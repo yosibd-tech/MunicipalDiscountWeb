@@ -46,6 +46,8 @@ public class Installer
         WriteAppSettings(o);
         MigrateDatabase(o);
         TestDatabase(o);
+        try { SqlServerMemory.Configure(ConnectionString(o), _log); }
+        catch (Exception ex) { _log($"שים לב: הגדרת הזיכרון של SQL Server לא בוצעה ({ex.Message})"); }
         WriteParameters(o);
         InstallService(o);
         OpenFirewallPort(o);
@@ -975,6 +977,7 @@ public class Installer
         ("MonicipalYBD - עידכון ק_חייבים דוח 24",      "--import-outstanding",       "17:00", null),
         ("MonicipalYBD - עדכון תקבולים דחויים",        "--import-deferred-payments", "17:30", null),
         ("MonicipalYBD - עידכון עיקולי בנקים",         "--import-bank-foreclosure",  "18:00", null),
+        ("MonicipalYBD - עדכון תיקי הוצלפ",            "--import-legal-cases",       "18:20", null),
         ("MonicipalYBD - Daily Reports",               "--generate-lists",           "18:40", null),
         ("MonicipalYBD - גיבוי שבועי",                 "--backup",                   "13:00", "SUN"),
     };

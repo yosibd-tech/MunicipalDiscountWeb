@@ -49,6 +49,7 @@ public class Installer
         try { SqlServerMemory.Configure(ConnectionString(o), _log); }
         catch (Exception ex) { _log($"שים לב: הגדרת הזיכרון של SQL Server לא בוצעה ({ex.Message})"); }
         WriteParameters(o);
+        SetWorkFolders(o);
         InstallService(o);
         OpenFirewallPort(o);
         StartService(o.ServiceName);
@@ -557,6 +558,57 @@ public class Installer
         _log("נכתבו FamilyRegistryDir ו-FamilyRegistryFile");
     }
 
+    // The folders the manager works with every day, per app: the system root
+    // they ship under (the database scripts' defaults) and the subfolders that
+    // move to the manager's profile. Logs, config, backups, the phone-call
+    // pages, the apps and the population registry stay where they are - SQL
+    // Server, IIS and the protected registry folder rely on those.
+    private static readonly (string Table, string SystemRoot, string WorkName, string[] Moved)[] WorkFolderSets =
+    {
+        ("tbGAppSettings",   @"C:\MonicipalYBD",      "MonicipalYBD",      new[] { "Import", "Reports", "LegalProceedings" }),
+        ("tbMainParameters", @"C:\MunicipalDiscount", "MunicipalDiscount", new[] { "Import", "Reports", "HelperFiles" }),
+    };
+
+    /// <summary>The collection app's work folder in the manager's profile.</summary>
+    public static string YbdWorkRoot(InstallOptions o) =>
+        Path.Combine(o.ManagerProfileFolder, "MonicipalYBD");
+
+    /// <summary>
+    /// Points the import / report / legal folder settings of both apps at the
+    /// manager's profile (C:\Users\name\MonicipalYBD\Import\..., and so on).
+    /// Only rows still under the shipped root are changed, so a folder someone
+    /// set by hand is left alone and a second run changes nothing. The apps
+    /// create the folders, with their Hebrew names, when the manager opens them.
+    /// Files already in the old folders are not moved.
+    /// </summary>
+    private void SetWorkFolders(InstallOptions o)
+    {
+        _step("תיקיות העבודה של המנהל");
+
+        const string sql = @"
+            UPDATE {0}
+            SET    [Value] = @to + SUBSTRING([Value], LEN(@from) + 1, 4000)
+            WHERE  [Value] = @from OR LEFT([Value], LEN(@from) + 1) = @from + N'\';";
+
+        using var conn = new SqlConnection(ConnectionString(o));
+        conn.Open();
+
+        foreach (var (table, systemRoot, workName, moved) in WorkFolderSets)
+        {
+            string workRoot = Path.Combine(o.ManagerProfileFolder, workName);
+            Directory.CreateDirectory(workRoot);
+            int rows = 0;
+            foreach (string sub in moved)
+            {
+                using var cmd = new SqlCommand(string.Format(sql, table), conn);
+                cmd.Parameters.AddWithValue("@from", Path.Combine(systemRoot, sub));
+                cmd.Parameters.AddWithValue("@to", Path.Combine(workRoot, sub));
+                rows += cmd.ExecuteNonQuery();
+            }
+            _log($"{workRoot}: {rows} תיקיות ({string.Join(", ", moved)})");
+        }
+    }
+
     private static void SetParameter(SqlConnection conn, string key, string value, string description)
     {
         const string sql = @"
@@ -885,8 +937,90 @@ public class Installer
         _log($"נכתב: {settingsPath}");
 
         UpdateYbdPaths(o);
+        CreateYbdFolders(o);
 
         CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
+    }
+
+    /// <summary>"Authenticated Users" as this Windows names it (it is translated).</summary>
+    public static string AuthenticatedUsersName() =>
+        new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null)
+            .Translate(typeof(NTAccount)).Value;
+
+    /// <summary>
+    /// The collection app's own folders in C:\MonicipalYBD, made at install
+    /// rather than on first use: logs, backups, config, and the two
+    /// phone-call folders. Those two are shared from this machine for the
+    /// workers (user, 2026-11-02): the pages read-only, the answers folder
+    /// writable — each worker's page saves its answers there as
+    /// &lt;name&gt;_&lt;date&gt;.json, and the manager loads them from the same
+    /// folder locally. The paths are the tbGAppSettings rows.
+    /// </summary>
+    private void CreateYbdFolders(InstallOptions o)
+    {
+        _step("תיקיות אפליקציית הגביה ושיתוף דפי השיחות לעובדים");
+
+        var paths = new Dictionary<string, string>();
+        using (var conn = new SqlConnection(ConnectionString(o)))
+        {
+            conn.Open();
+            using var cmd = new SqlCommand(
+                "SELECT [Key], [Value] FROM tbGAppSettings WHERE [Key] IN " +
+                "(N'LogsFolder', N'BackupDir', N'ConfigDir', N'PhonCallsPagesDir', N'PhonCallsAnswersDir')", conn);
+            using var rd = cmd.ExecuteReader();
+            while (rd.Read())
+                if (!rd.IsDBNull(1) && rd.GetString(1).Trim().Length > 0)
+                    paths[rd.GetString(0)] = rd.GetString(1).Trim();
+        }
+
+        foreach (string key in new[] { "LogsFolder", "BackupDir", "ConfigDir" })
+        {
+            if (!paths.TryGetValue(key, out string? dir)) continue;
+            Directory.CreateDirectory(dir);
+            _log($"{key}: {dir}");
+        }
+
+        string workers = o.WorkersAccount.Length > 0 ? o.WorkersAccount : AuthenticatedUsersName();
+        try { new NTAccount(workers).Translate(typeof(SecurityIdentifier)); }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"לא נמצא חשבון או קבוצה בשם '{workers}' (עובדי השיחות):\n{ex.Message}");
+        }
+
+        ShareFolder(paths.GetValueOrDefault("PhonCallsPagesDir"), "PhonCallsPages",
+                    workers, FileSystemRights.ReadAndExecute, "READ");
+        ShareFolder(paths.GetValueOrDefault("PhonCallsAnswersDir"), "PhonCallsAnswers",
+                    workers, FileSystemRights.Modify, "CHANGE");
+
+        // File sharing is closed by the firewall on a fresh Windows. The rule
+        // group is named by its resource id, so it works in every language.
+        var (ok, output) = Run("powershell",
+            "-NoProfile -Command \"Enable-NetFirewallRule -Group '@FirewallAPI.dll,-28502'\"");
+        _log(ok ? "שיתוף קבצים פתוח בחומת האש"
+                : $"שים לב: לא ניתן היה לפתוח שיתוף קבצים בחומת האש ({output.Trim()})");
+    }
+
+    /// <summary>
+    /// Shares <paramref name="folder"/> as \\machine\<paramref name="shareName"/>.
+    /// The share is removed and made again, so a second install leaves one
+    /// share with the current rights. Access is set twice, as Windows wants:
+    /// on the share and on the folder itself.
+    /// </summary>
+    private void ShareFolder(string? folder, string shareName, string account,
+                             FileSystemRights rights, string shareRight)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            _log($"שים לב: אין נתיב ל-{shareName} בהגדרות — לא שותף");
+            return;
+        }
+
+        YbdRunnerAccount.Grant(account, folder, rights, _log);
+
+        Run("net", $"share {shareName} /delete /y");
+        Require("net", $"share {shareName}=\"{folder}\" /GRANT:\"{account}\",{shareRight}");
+        _log($"שותף: \\\\{Environment.MachineName}\\{shareName}  ({folder}, {account}: {shareRight})");
     }
 
     private void UpdateYbdPaths(InstallOptions o)
@@ -899,6 +1033,13 @@ public class Installer
 
         SetYbdSetting(conn, "PythonScriptsDir", scripts);
         SetYbdSetting(conn, "AssetsKindJsonPath", assetKinds);
+
+        // YBD's "הנחות" button starts the discounts app from this path
+        // (0017_discount_exe_path.sql). Only when it is installed in this run;
+        // a path set by an earlier install is left as it is.
+        if (o.InstallDesktop)
+            SetYbdSetting(conn, "DiscountExePath",
+                Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"));
 
         string? python = FindPython();
         if (python is not null)
@@ -1015,6 +1156,11 @@ public class Installer
         }
 
         YbdRunnerAccount.Grant(o.TaskAccount, DataRoot, FileSystemRights.Modify, _log);
+
+        // The nightly imports read, and the reports write, the manager's work
+        // folder (SetWorkFolders). Windows lets an account reach a granted
+        // folder inside another user's profile by its full path.
+        YbdRunnerAccount.Grant(o.TaskAccount, YbdWorkRoot(o), FileSystemRights.Modify, _log);
 
         using (var conn = new SqlConnection(ConnectionString(o)))
         {

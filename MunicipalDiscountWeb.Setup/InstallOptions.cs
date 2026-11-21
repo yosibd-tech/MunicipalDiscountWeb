@@ -45,6 +45,14 @@ public class InstallOptions
     public string ServiceName { get; set; } = "MunicipalDiscountWeb";
     public int Port { get; set; } = 5000;
 
+    /// <summary>
+    /// The manager's Windows profile (C:\Users\name). The folders they work
+    /// with every day - imports, reports, legal files - are created in it, as
+    /// MonicipalYBD\ and MunicipalDiscount\, beside Downloads where the
+    /// municipal system saves its files (user, 2026-11-02).
+    /// </summary>
+    public string ManagerProfileFolder { get; set; } = "";
+
     // ── the desktop app, for the manager's own machine ──
     public bool InstallDesktop { get; set; }
     public string DesktopSourceFolder { get; set; } = "";
@@ -54,6 +62,14 @@ public class InstallOptions
     public bool InstallYbd { get; set; }
     public string YbdSourceFolder { get; set; } = "";
     public string YbdTargetFolder { get; set; } = "";
+
+    /// <summary>
+    /// Who may open the phone-call worker pages and save their answers there:
+    /// the two folders are shared from this machine (\\machine\PhonCallsPages,
+    /// \\machine\PhonCallsAnswers). A Windows account or group; the default is
+    /// every signed-in user (Authenticated Users).
+    /// </summary>
+    public string WorkersAccount { get; set; } = "";
 
     // ── its scheduled tasks (daily reports and the three imports) ──
     public bool CreateYbdTasks { get; set; }

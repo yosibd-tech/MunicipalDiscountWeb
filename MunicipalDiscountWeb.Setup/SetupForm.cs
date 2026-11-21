@@ -98,6 +98,8 @@ public class SetupForm : Form
     private readonly TextBox _desktopSource = Field();
     private readonly TextBox _desktopTarget = Field();
 
+    private readonly TextBox _managerProfile = Field();
+
     private readonly CheckBox _installYbd = new()
     {
         Text = "להתקין גם את אפליקציית הגביה (MonicipalYBD)",
@@ -107,6 +109,7 @@ public class SetupForm : Form
 
     private readonly TextBox _ybdSource = Field();
     private readonly TextBox _ybdTarget = Field();
+    private readonly TextBox _workersAccount = Field();
 
     private readonly CheckBox _createYbdTasks = new()
     {
@@ -193,6 +196,7 @@ public class SetupForm : Form
         {
             _ybdSource.Enabled = _installYbd.Checked;
             _ybdTarget.Enabled = _installYbd.Checked;
+            _workersAccount.Enabled = _installYbd.Checked;
             _createYbdTasks.Enabled = _installYbd.Checked;
             UpdateTaskFields();
         };
@@ -363,6 +367,9 @@ public class SetupForm : Form
         AddSection(grid, "השירות");
         AddRow(grid, "פורט:", _port);
 
+        AddSection(grid, "תיקיות העבודה (ייבוא, דוחות)");
+        AddRow(grid, "תיקיית המשתמש של המנהל:", _managerProfile, browse: true);
+
         AddSection(grid, "אפליקציית שולחן העבודה");
         grid.Controls.Add(_installDesktop, 1, grid.RowCount);
         grid.SetColumnSpan(_installDesktop, 2);
@@ -381,9 +388,11 @@ public class SetupForm : Form
 
         AddRow(grid, "תיקיית המקור:", _ybdSource, browse: true);
         AddRow(grid, "תיקיית ההתקנה:", _ybdTarget, browse: true);
+        AddRow(grid, "עובדי השיחות (חשבון / קבוצה):", _workersAccount);
 
         _ybdSource.Enabled = false;
         _ybdTarget.Enabled = false;
+        _workersAccount.Enabled = false;
 
         grid.Controls.Add(_createYbdTasks, 1, grid.RowCount);
         grid.SetColumnSpan(_createYbdTasks, 2);
@@ -493,11 +502,20 @@ public class SetupForm : Form
 
         _port.Text = "5000";
 
+        // Whoever runs the installer - normally the manager themself. Another
+        // administrator installing for them points it at the manager's profile.
+        _managerProfile.Text = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
         _desktopSource.Text = Directory.Exists(desktopBeside) ? desktopBeside : @"C:\MunicipalDiscount\app";
         _desktopTarget.Text = @"C:\MunicipalDiscount\app";
 
         _ybdSource.Text = Directory.Exists(ybdBeside) ? ybdBeside : @"C:\MonicipalYBD\app";
         _ybdTarget.Text = @"C:\MonicipalYBD\app";
+
+        // Every signed-in user, by its name in this Windows' language. A
+        // narrower group (e.g. a domain group of the collection workers) can be
+        // typed instead.
+        _workersAccount.Text = Installer.AuthenticatedUsersName();
 
         // A dedicated account the installer creates (YbdRunnerAccount), not the
         // manager's own: the PC stays when the manager leaves, the account must
@@ -725,12 +743,14 @@ public class SetupForm : Form
             SqlPassword = _useExistingPassword.Checked ? "" : _sqlPassword.Text,
             UseExistingPassword = _useExistingPassword.Checked,
             MigrationsFolder = _migrationsFolder,
+            ManagerProfileFolder = _managerProfile.Text.Trim().TrimEnd('\\'),
             InstallDesktop = _installDesktop.Checked,
             DesktopSourceFolder = _desktopSource.Text.Trim(),
             DesktopTargetFolder = _desktopTarget.Text.Trim(),
             InstallYbd = _installYbd.Checked,
             YbdSourceFolder = _ybdSource.Text.Trim(),
             YbdTargetFolder = _ybdTarget.Text.Trim(),
+            WorkersAccount = _workersAccount.Text.Trim(),
             CreateYbdTasks = _installYbd.Checked && _createYbdTasks.Checked,
             TaskAccount = _taskAccount.Text.Trim(),
             TaskPassword = _taskPassword.Text,
@@ -768,6 +788,9 @@ public class SetupForm : Form
             return Refuse("פורט חייב להיות מספר בין 1 ל-65535");
 
         options.Port = port;
+
+        if (options.ManagerProfileFolder.Length == 0 || !Directory.Exists(options.ManagerProfileFolder))
+            return Refuse("יש להזין את תיקיית המשתמש של המנהל (למשל C:\\Users\\שם) — תיקייה קיימת");
 
         if (options.InstallDesktop &&
             (options.DesktopSourceFolder.Length == 0 || options.DesktopTargetFolder.Length == 0))

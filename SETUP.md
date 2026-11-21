@@ -8,9 +8,8 @@
 > כקובץ רגיל בנתיב UNC (`RegistrySource = disk`, ברירת המחדל). מסד הנתונים הוא
 > SQL Server Standard.
 >
-> קריאה מ-SharePoint/OneDrive (`RegistrySource = graph`,
-> [docs/Entra_RegistryReader_Access.md](docs/Entra_RegistryReader_Access.md))
-> **אינה בשימוש** — מתועדת למקרה שההחלטה תשתנה.
+> קריאה מ-SharePoint/OneDrive (`RegistrySource = graph`) **אינה בשימוש**;
+> המדריך להגדרתה ב-Entra נמחק (נובמבר 2026).
 
 ---
 

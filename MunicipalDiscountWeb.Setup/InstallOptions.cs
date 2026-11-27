@@ -63,14 +63,6 @@ public class InstallOptions
     public string YbdSourceFolder { get; set; } = "";
     public string YbdTargetFolder { get; set; } = "";
 
-    /// <summary>
-    /// Who may open the phone-call worker pages and save their answers there:
-    /// the two folders are shared from this machine (\\machine\PhonCallsPages,
-    /// \\machine\PhonCallsAnswers). A Windows account or group; the default is
-    /// every signed-in user (Authenticated Users).
-    /// </summary>
-    public string WorkersAccount { get; set; } = "";
-
     // ── its scheduled tasks (daily reports and the three imports) ──
     public bool CreateYbdTasks { get; set; }
 
@@ -80,4 +72,13 @@ public class InstallOptions
     /// </summary>
     public string TaskAccount { get; set; } = "";
     public string TaskPassword { get; set; } = "";
+
+    /// <summary>
+    /// A version update of an installation already on this machine: the files
+    /// are replaced and the new database scripts run (after a backup), and
+    /// nothing the municipality has set is touched — settings files are kept
+    /// as they were, no parameters, paths, folders, shares, shortcuts,
+    /// firewall rule or scheduled tasks are written.
+    /// </summary>
+    public bool UpdateOnly { get; set; }
 }

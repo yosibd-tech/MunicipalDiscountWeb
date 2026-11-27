@@ -26,13 +26,15 @@
 
             <div class="field">
                 <label for="username">שם משתמש:</label>
-                <InputText id="username" @bind-Value="Input.Username" class="input" autocomplete="username" />
+                <InputText id="username" @bind-Value="Input.Username" class="input" autocomplete="username"
+                           autofocus="@string.IsNullOrEmpty(Input.Username)" />
                 <ValidationMessage For="() => Input.Username" />
             </div>
 
             <div class="field">
                 <label for="password">סיסמה:</label>
-                <InputText id="password" @bind-Value="Input.Password" type="password" class="input" autocomplete="current-password" />
+                <InputText id="password" @bind-Value="Input.Password" type="password" class="input" autocomplete="current-password"
+                           autofocus="@(!string.IsNullOrEmpty(Input.Username))" />
                 <ValidationMessage For="() => Input.Password" />
             </div>
 
@@ -49,6 +51,24 @@
     [SupplyParameterFromQuery(Name = "returnUrl")] private string? ReturnUrl { get; set; }
 
     private string? _error;
+
+    /// <summary>
+    /// The last user name that signed in on this browser - only the name, never
+    /// the password. After the 30-minute idle sign-out (Program.cs) the worker
+    /// types just the password. Logging out keeps it; on a shared computer the
+    /// next worker types over it.
+    /// </summary>
+    private const string LastUserCookie = "MunicipalDiscount.LastUser";
+
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && string.IsNullOrEmpty(Input.Username)
+            && HttpContext.Request.Cookies.TryGetValue(LastUserCookie, out string? last))
+        {
+            Input.Username = last ?? "";
+        }
+    }
 
     private async Task DoLoginAsync()
     {
@@ -88,11 +108,19 @@
             CookieAuthenticationDefaults.AuthenticationScheme,
             new ClaimsPrincipal(identity));
 
+        HttpContext.Response.Cookies.Append(LastUserCookie, user.Username, new CookieOptions
+        {
+            Expires = DateTimeOffset.Now.AddYears(1),
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            IsEssential = true,
+        });
+
         // Only accept local return paths — an absolute URL here would be an
         // open redirect.
         string target = !string.IsNullOrWhiteSpace(ReturnUrl) && !ReturnUrl.Contains("//")
             ? ReturnUrl
-            : "eligibility";
+            : "/";   // Program.cs sends "/" to the first page this user may open
 
         Nav.NavigateTo(target, forceLoad: true);
     }

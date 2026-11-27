@@ -40,35 +40,59 @@ public class Installer
             _log("הסיסמה נלקחה מקובץ ההגדרות הקיים");
         }
 
+        // The form asks to close them first; this is the guard for the copy
+        // (a locked exe fails it halfway) and for the database scripts.
+        var running = RunningApps();
+        if (running.Count > 0)
+            throw new InvalidOperationException(
+                "יש לסגור את האפליקציות הפתוחות ולהריץ שוב:\n  " + string.Join("\n  ", running));
+
+        bool full = !o.UpdateOnly;
+        if (o.UpdateOnly)
+            _log("עדכון גרסה: קבצים ומסד נתונים בלבד — ההגדרות, התיקיות והמשימות נשארות כמו שהן");
+
         StopService(o.ServiceName);
         CopyApplication(o);
-        CreateRegistryFolder(o);
-        WriteAppSettings(o);
+        if (full) CreateRegistryFolder(o);
+        if (full) WriteAppSettings(o); else RestoreAppSettings(o.TargetFolder);
         MigrateDatabase(o);
         TestDatabase(o);
-        try { SqlServerMemory.Configure(ConnectionString(o), _log); }
-        catch (Exception ex) { _log($"שים לב: הגדרת הזיכרון של SQL Server לא בוצעה ({ex.Message})"); }
-        WriteParameters(o);
-        SetWorkFolders(o);
+        WriteSiteAddress(o);
+        if (full)
+        {
+            try { SqlServerMemory.Configure(ConnectionString(o), _log); }
+            catch (Exception ex) { _log($"שים לב: הגדרת הזיכרון של SQL Server לא בוצעה ({ex.Message})"); }
+            WriteParameters(o);
+            SetWorkFolders(o);
+        }
         InstallService(o);
-        OpenFirewallPort(o);
+        if (full) OpenFirewallPort(o);
         StartService(o.ServiceName);
         VerifySite(o);
-        CreateWebShortcuts(o);
+        if (full) CreateWebShortcuts(o);
 
         if (o.InstallDesktop) InstallDesktopApp(o);
         if (o.InstallYbd) InstallYbdApp(o);
-        if (o.InstallYbd && o.CreateYbdTasks) CreateYbdTasks(o);
+        if (full && o.InstallYbd && o.CreateYbdTasks) CreateYbdTasks(o);
 
         RecordInstalledVersion(o);
 
-        _step("ההתקנה הושלמה");
+        _step(o.UpdateOnly ? "העדכון הושלם" : "ההתקנה הושלמה");
         _log("");
         _log($"כתובת לעובדים:  {SiteAddress(o)}");
         _log($"קיצור דרך לעובדים:  {WorkerShortcutPath(o)}");
     }
 
-    public const string WebShortcutName = "בדיקת זכאות להנחה";
+    // One shortcut for the clerks and the phone-call workers: the site opens
+    // each user's own page (user, 2026-11-27).
+    public const string WebShortcutName = "גביה והנחות";
+
+    /// <summary>
+    /// Earlier names, removed beside the new one: "בדיקת זכאות להנחה" until
+    /// 2026-11-27, then "מבחן הכנסה" - which no longer fit once the site also
+    /// held the phone-call page.
+    /// </summary>
+    private static readonly string[] OldWebShortcutNames = { "בדיקת זכאות להנחה", "מבחן הכנסה" };
 
     /// <summary>
     /// By machine name, not localhost: the same address has to work from a
@@ -165,6 +189,90 @@ public class Installer
             throw new InvalidOperationException(
                 "הסיסמה השמורה הוצפנה במחשב אחר ולא ניתן לקרוא אותה כאן.\n" +
                 "יש להזין את הסיסמה.");
+        }
+    }
+
+    // ── an installation already here ──────────────────────────────────────
+
+    /// <summary>
+    /// The desktop apps open right now, in any user's session, by the names
+    /// shown to the operator. An open app locks its files (the copy fails
+    /// halfway) and should not be using the database while scripts run. A
+    /// scheduled run of MonicipalYBD counts too - it ends by itself.
+    /// </summary>
+    public static List<string> RunningApps()
+    {
+        var running = new List<string>();
+        foreach (var (process, shown) in new[]
+                 {
+                     ("MunicipalDiscount", "ניהול הנחות (MunicipalDiscount)"),
+                     ("MonicipalYBD", "ניהול גביית ארנונה (MonicipalYBD) — או משימה מתוזמנת שרצה כעת"),
+                 })
+        {
+            var found = Process.GetProcessesByName(process);
+            if (found.Length > 0) running.Add(shown);
+            foreach (var p in found) p.Dispose();
+        }
+        return running;
+    }
+
+    /// <summary>What an earlier install left in its settings file.</summary>
+    public sealed record ExistingInstall(string Server, string Database, string User, int Port);
+
+    /// <summary>
+    /// The installation in <paramref name="folder"/>, when there is one whose
+    /// stored password can be read on this machine - only then can an update
+    /// run without asking for anything. Null otherwise.
+    /// </summary>
+    public static ExistingInstall? FindExisting(string folder)
+    {
+        try
+        {
+            string path = Path.Combine(folder, "appsettings.json");
+            if (!File.Exists(path)) return null;
+            ReadExistingPassword(folder);   // throws when it cannot be read here
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var cs = doc.RootElement.GetProperty("ConnectionString");
+            string Get(string name) =>
+                cs.TryGetProperty(name, out var v) ? v.GetString() ?? "" : "";
+
+            int port = 5000;
+            if (doc.RootElement.TryGetProperty("Urls", out var urls))
+            {
+                string u = urls.GetString() ?? "";
+                if (int.TryParse(u[(u.LastIndexOf(':') + 1)..].TrimEnd('/'), out int p)) port = p;
+            }
+
+            string server = Get("Server"), database = Get("Database"), user = Get("User");
+            if (server.Length == 0 || database.Length == 0 || user.Length == 0) return null;
+            return new ExistingInstall(server, database, user, port);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Update only: the package's own appsettings.json has just been copied
+    /// over the working one, which CopyApplication kept as .bak - put it back,
+    /// exactly as it was.
+    /// </summary>
+    private void RestoreAppSettings(string folder)
+    {
+        _step("שמירת קובץ ההגדרות הקיים");
+
+        string settings = Path.Combine(folder, "appsettings.json");
+        string kept = settings + ".bak";
+        if (File.Exists(kept))
+        {
+            File.Copy(kept, settings, overwrite: true);
+            _log("קובץ ההגדרות הקיים הוחזר למקומו — לא שונה דבר");
+        }
+        else
+        {
+            _log("קובץ ההגדרות לא הוחלף");
         }
     }
 
@@ -558,6 +666,21 @@ public class Installer
         _log("נכתבו FamilyRegistryDir ו-FamilyRegistryFile");
     }
 
+    /// <summary>
+    /// The site's address, for the discounts app: its "בדיקת זכאות להנחה" button
+    /// opens the eligibility page in the browser (the desktop form was removed,
+    /// 2026-11-27). Written in an update too - it follows from this machine's
+    /// name and the port, both known then, and an older install has no row.
+    /// </summary>
+    private void WriteSiteAddress(InstallOptions o)
+    {
+        using var conn = new SqlConnection(ConnectionString(o));
+        conn.Open();
+        SetParameter(conn, "WebSiteUrl", SiteAddress(o),
+            "כתובת האתר — כפתור \"בדיקת זכאות להנחה\" פותח אותה בדפדפן");
+        _log($"WebSiteUrl = {SiteAddress(o)}");
+    }
+
     // The folders the manager works with every day, per app: the system root
     // they ship under (the database scripts' defaults) and the subfolders that
     // move to the manager's profile. Logs, config, backups, the phone-call
@@ -776,6 +899,16 @@ public class Installer
             {
                 File.WriteAllText(path, content);
                 _log($"נוצר קיצור דרך {what}: {path}");
+
+                foreach (string oldName in OldWebShortcutNames)
+                {
+                    string old = Path.Combine(Path.GetDirectoryName(path)!, oldName + ".url");
+                    if (File.Exists(old))
+                    {
+                        File.Delete(old);
+                        _log($"הוסר קיצור הדרך הישן: {old}");
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -831,8 +964,9 @@ public class Installer
             }
         }
 
-        CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"),
-                       "ניהול הנחות");
+        if (!o.UpdateOnly)
+            CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"),
+                           "ניהול הנחות");
     }
 
     /// <summary>
@@ -854,12 +988,20 @@ public class Installer
                 return;
             }
 
+            // WScript.Shell cannot save under a Hebrew file name when Windows'
+            // language for non-Unicode programs is not Hebrew ("Unable to save
+            // shortcut ?????.lnk" on the test machine, 2026-11-23). So it saves
+            // under a plain name and the file is renamed - a rename has no
+            // such limit.
+            string tempPath = Path.Combine(desktop, $"setup-shortcut-{Guid.NewGuid():N}.lnk");
+
             dynamic shell = Activator.CreateInstance(shellType)!;
-            dynamic link = shell.CreateShortcut(linkPath);
+            dynamic link = shell.CreateShortcut(tempPath);
             link.TargetPath = targetExe;
             link.WorkingDirectory = Path.GetDirectoryName(targetExe);
-            link.Description = name;
             link.Save();
+
+            File.Move(tempPath, linkPath, overwrite: true);
 
             _log($"נוצר קיצור דרך: {linkPath}");
         }
@@ -917,6 +1059,17 @@ public class Installer
             }
         }
 
+        // An update keeps the municipality's settings file as it was (its
+        // ReportsBaseFolder included) and leaves paths, folders, shares and
+        // the shortcut alone. (No earlier settings file = the app is new on
+        // this machine, so it is set up in full even during an update.)
+        if (o.UpdateOnly && File.Exists(settingsPath + ".bak"))
+        {
+            File.Copy(settingsPath + ".bak", settingsPath, overwrite: true);
+            _log("קובץ ההגדרות הקיים הוחזר למקומו — לא שונה דבר");
+            return;
+        }
+
         // The connection block, with the password encrypted for THIS machine
         // under MonicipalYBD's own entropy. Every other key stays as shipped.
         JsonObject settings = File.Exists(settingsPath)
@@ -942,23 +1095,18 @@ public class Installer
         CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
     }
 
-    /// <summary>"Authenticated Users" as this Windows names it (it is translated).</summary>
-    public static string AuthenticatedUsersName() =>
-        new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null)
-            .Translate(typeof(NTAccount)).Value;
-
     /// <summary>
     /// The collection app's own folders in C:\MonicipalYBD, made at install
-    /// rather than on first use: logs, backups, config, and the two
-    /// phone-call folders. Those two are shared from this machine for the
-    /// workers (user, 2026-11-02): the pages read-only, the answers folder
-    /// writable — each worker's page saves its answers there as
-    /// &lt;name&gt;_&lt;date&gt;.json, and the manager loads them from the same
-    /// folder locally. The paths are the tbGAppSettings rows.
+    /// rather than on first use: logs, backups, config. The paths are the
+    /// tbGAppSettings rows.
+    ///
+    /// Until 2026-11-27 this also shared the two phone-call folders with the
+    /// workers; they now answer in the web app (page "שיחות גבייה"), so
+    /// nothing is shared. Shares left by an older install are not removed.
     /// </summary>
     private void CreateYbdFolders(InstallOptions o)
     {
-        _step("תיקיות אפליקציית הגביה ושיתוף דפי השיחות לעובדים");
+        _step("תיקיות אפליקציית הגביה");
 
         var paths = new Dictionary<string, string>();
         using (var conn = new SqlConnection(ConnectionString(o)))
@@ -966,7 +1114,7 @@ public class Installer
             conn.Open();
             using var cmd = new SqlCommand(
                 "SELECT [Key], [Value] FROM tbGAppSettings WHERE [Key] IN " +
-                "(N'LogsFolder', N'BackupDir', N'ConfigDir', N'PhonCallsPagesDir', N'PhonCallsAnswersDir')", conn);
+                "(N'LogsFolder', N'BackupDir', N'ConfigDir')", conn);
             using var rd = cmd.ExecuteReader();
             while (rd.Read())
                 if (!rd.IsDBNull(1) && rd.GetString(1).Trim().Length > 0)
@@ -979,48 +1127,6 @@ public class Installer
             Directory.CreateDirectory(dir);
             _log($"{key}: {dir}");
         }
-
-        string workers = o.WorkersAccount.Length > 0 ? o.WorkersAccount : AuthenticatedUsersName();
-        try { new NTAccount(workers).Translate(typeof(SecurityIdentifier)); }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(
-                $"לא נמצא חשבון או קבוצה בשם '{workers}' (עובדי השיחות):\n{ex.Message}");
-        }
-
-        ShareFolder(paths.GetValueOrDefault("PhonCallsPagesDir"), "PhonCallsPages",
-                    workers, FileSystemRights.ReadAndExecute, "READ");
-        ShareFolder(paths.GetValueOrDefault("PhonCallsAnswersDir"), "PhonCallsAnswers",
-                    workers, FileSystemRights.Modify, "CHANGE");
-
-        // File sharing is closed by the firewall on a fresh Windows. The rule
-        // group is named by its resource id, so it works in every language.
-        var (ok, output) = Run("powershell",
-            "-NoProfile -Command \"Enable-NetFirewallRule -Group '@FirewallAPI.dll,-28502'\"");
-        _log(ok ? "שיתוף קבצים פתוח בחומת האש"
-                : $"שים לב: לא ניתן היה לפתוח שיתוף קבצים בחומת האש ({output.Trim()})");
-    }
-
-    /// <summary>
-    /// Shares <paramref name="folder"/> as \\machine\<paramref name="shareName"/>.
-    /// The share is removed and made again, so a second install leaves one
-    /// share with the current rights. Access is set twice, as Windows wants:
-    /// on the share and on the folder itself.
-    /// </summary>
-    private void ShareFolder(string? folder, string shareName, string account,
-                             FileSystemRights rights, string shareRight)
-    {
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            _log($"שים לב: אין נתיב ל-{shareName} בהגדרות — לא שותף");
-            return;
-        }
-
-        YbdRunnerAccount.Grant(account, folder, rights, _log);
-
-        Run("net", $"share {shareName} /delete /y");
-        Require("net", $"share {shareName}=\"{folder}\" /GRANT:\"{account}\",{shareRight}");
-        _log($"שותף: \\\\{Environment.MachineName}\\{shareName}  ({folder}, {account}: {shareRight})");
     }
 
     private void UpdateYbdPaths(InstallOptions o)

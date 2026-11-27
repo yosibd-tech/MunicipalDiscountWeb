@@ -1,0 +1,30 @@
+@page "/no-access"
+@attribute [Authorize]
+@using MunicipalDiscountWeb.Classes
+
+@* A signed-in user who opened a page without its permission (the cookie's
+   AccessDeniedPath, and Routes.razor's NotAuthorized for a signed-in user). *@
+
+<PageTitle>אין הרשאה</PageTitle>
+
+<AuthorizeView>
+    <Authorized>
+        @{ var pages = WebPermissions.PagesFor(context.User).ToList(); }
+        @if (pages.Count == 0)
+        {
+            <div class="alert alert-warn">
+                למשתמש שלך אין הרשאה לאף דף באתר. נא לפנות למנהל המערכת.
+            </div>
+        }
+        else
+        {
+            <div class="alert alert-warn">
+                אין לך הרשאה לדף זה. הדפים שלך:
+                @foreach (var p in pages)
+                {
+                    <a href="@p.Url" style="margin-inline-start:10px">@p.Title</a>
+                }
+            </div>
+        }
+    </Authorized>
+</AuthorizeView>

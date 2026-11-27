@@ -1,12 +1,32 @@
 @inherits LayoutComponentBase
 
 <header class="topbar">
-    <div class="topbar-title">ניהול הנחות — מבחן הכנסה</div>
+    <div class="topbar-start">
+        <div class="topbar-title">ניהול הנחות וגבייה</div>
+
+        @* The menu shows only the pages this user may open, and only when there
+           is more than one - a worker with one page goes straight to it. *@
+        <AuthorizeView>
+            <Authorized>
+                @{ var pages = MunicipalDiscountWeb.Classes.WebPermissions.PagesFor(context.User).ToList(); }
+                @if (pages.Count > 1)
+                {
+                    <nav class="topbar-nav">
+                        @foreach (var p in pages)
+                        {
+                            <NavLink href="@p.Url">@p.Title</NavLink>
+                        }
+                    </nav>
+                }
+            </Authorized>
+        </AuthorizeView>
+    </div>
 
     <AuthorizeView>
         <Authorized>
             <div class="topbar-user">
                 <span class="user-name">@context.User.Identity?.Name</span>
+                <a class="btn btn-plain" href="/change-password">שינוי סיסמה</a>
                 <form method="post" action="/logout">
                     <button type="submit" class="btn btn-plain">יציאה</button>
                 </form>

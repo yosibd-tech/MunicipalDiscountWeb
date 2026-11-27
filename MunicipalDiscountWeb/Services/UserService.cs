@@ -71,6 +71,30 @@ public class UserService
         }
     }
 
+    /// <summary>
+    /// The worker changes their own password (user, 2026-11-27). The current
+    /// password must match, so a computer left signed in can't be used to take
+    /// over the account. Trimmed like every login (site and both desktop apps),
+    /// so the new password works everywhere. False = the current password is wrong.
+    /// </summary>
+    public async Task<bool> ChangePasswordAsync(int userId, string currentPassword, string newPassword)
+    {
+        await using var conn = new SqlConnection(DatabaseConfig.ConnectionString);
+        await conn.OpenAsync();
+
+        const string sql = @"UPDATE tbUsers SET Password = @new
+                             WHERE ID = @id AND Password = @current AND IsActive = 1";
+
+        await using var cmd = new SqlCommand(sql, conn);
+        cmd.Parameters.Add("@id", SqlDbType.Int).Value = userId;
+        cmd.Parameters.Add("@current", SqlDbType.NVarChar, 100).Value = currentPassword.Trim();
+        cmd.Parameters.Add("@new", SqlDbType.NVarChar, 100).Value = newPassword.Trim();
+
+        bool changed = await cmd.ExecuteNonQueryAsync() == 1;
+        if (changed) _log.LogInformation("User {UserId} changed their password", userId);
+        return changed;
+    }
+
     private static async Task<string[]> LoadPermissionsAsync(SqlConnection conn, int userId)
     {
         var keys = new List<string>();

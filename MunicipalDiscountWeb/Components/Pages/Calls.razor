@@ -1,0 +1,226 @@
+@page "/calls"
+@attribute [Authorize(Policy = WebPermissions.PhoneCalls)]
+@rendermode InteractiveServer
+@using MunicipalDiscountWeb.Classes
+@inject CallQueueService Queue
+
+<PageTitle>שיחות גבייה</PageTitle>
+
+<h1 class="page-title">שיחות גבייה@(string.IsNullOrEmpty(_workerName) ? "" : " — " + _workerName)</h1>
+
+@if (_error is not null)
+{
+    <div class="alert alert-error">@_error</div>
+}
+@if (_message is not null)
+{
+    <div class="alert alert-ok">@_message</div>
+}
+
+<div class="calls-bar">
+    <button class="btn" @onclick="LoadAsync" disabled="@_busy">רענון</button>
+    <span class="calls-count">ממתינים לשיחה: @Pending.Count() · נענו: @Answered.Count()</span>
+</div>
+
+@if (_rows is null)
+{
+    <p>טוען…</p>
+}
+else
+{
+    <section class="card">
+        <h2>ממתינים לשיחה</h2>
+        @if (!Pending.Any())
+        {
+            <p class="muted">אין לקוחות ממתינים לשיחה.</p>
+        }
+        else
+        {
+            @RowsTable(Pending, false)
+        }
+    </section>
+
+    @if (Answered.Any())
+    {
+        <section class="card">
+            <h2>נענו — ממתינים להחלטת המנהל</h2>
+            <p class="muted">אפשר לשנות תשובה עד שהמנהל מטפל בשורה.</p>
+            @RowsTable(Answered, true)
+        </section>
+    }
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private List<CallRow>? _rows;
+    private List<RemarkOption> _remarks = new();
+    private int _userId;
+    private string _workerName = "";
+    private string? _error, _message;
+    private bool _busy;
+
+    // Click-to-sort, like the old HTML page.
+    private string _sortCol = "";
+    private bool _sortDesc;
+
+    private string CurrentCaption => "חוב שוטף";
+    private string PrevCaption => $"חוב {(DateTime.Today.Year - 1) % 100:D2}";
+
+    private IEnumerable<CallRow> Pending => Sorted(_rows?.Where(r => !r.Answered));
+    private IEnumerable<CallRow> Answered => Sorted(_rows?.Where(r => r.Answered));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null)
+        {
+            var user = (await AuthState).User;
+            int.TryParse(user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out _userId);
+            _workerName = user.Identity?.Name ?? "";
+        }
+        try
+        {
+            _remarks = await Queue.GetRemarksAsync();
+        }
+        catch (Exception)
+        {
+            _error = "שגיאה בחיבור למסד הנתונים. נא לפנות למנהל המערכת.";
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        try
+        {
+            _rows = await Queue.GetRowsAsync(_userId);
+            _error = null;
+        }
+        catch (Exception)
+        {
+            _error = "שגיאה בטעינת הרשימה. נא לנסות שוב או לפנות למנהל המערכת.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnAnswerAsync(CallRow row, ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out int remarkId)) return;
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var result = await Queue.SaveAnswerAsync(_userId, row.ClientNumber, remarkId);
+            _message = result switch
+            {
+                SaveResult.Answered => $"נשמרה תשובה ללקוח {row.ClientNumber}.",
+                SaveResult.Resolved => $"לקוח {row.ClientNumber} שילם / הסדיר — הוסר מהרשימה.",
+                _ => null,
+            };
+            if (result == SaveResult.NotFound)
+                _error = $"לקוח {row.ClientNumber} כבר לא ברשימה שלך (המנהל טיפל בו, או שהרשימה התעדכנה). הרשימה רועננה.";
+        }
+        catch (Exception)
+        {
+            _error = $"התשובה ללקוח {row.ClientNumber} לא נשמרה. נא לנסות שוב.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+        await LoadAsync();
+    }
+
+    private void SortBy(string col)
+    {
+        _sortDesc = _sortCol == col ? !_sortDesc : false;
+        _sortCol = col;
+    }
+
+    private IEnumerable<CallRow> Sorted(IEnumerable<CallRow>? rows)
+    {
+        if (rows is null) return Enumerable.Empty<CallRow>();
+        Func<CallRow, object?>? key = _sortCol switch
+        {
+            "client" => r => r.ClientNumber,
+            "name" => r => r.Name,
+            "type" => r => r.CallType,
+            "date" => r => r.CreatedDate,
+            "current" => r => r.CurrentDebt,
+            "prev" => r => r.PrevDebt,
+            _ => null,
+        };
+        if (key is null) return rows;
+        return _sortDesc ? rows.OrderByDescending(key) : rows.OrderBy(key);
+    }
+
+    private string Arrow(string col) => _sortCol != col ? "" : (_sortDesc ? " ▼" : " ▲");
+
+    private static string Tel(string phone) => new string(phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
+
+    private RenderFragment RowsTable(IEnumerable<CallRow> rows, bool answered) => __builder =>
+    {
+        int n = 0;
+        <div class="table-scroll">
+            <table class="grid calls-grid">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th class="sortable" @onclick='() => SortBy("client")'>מספר לקוח@(Arrow("client"))</th>
+                        <th class="sortable" @onclick='() => SortBy("name")'>שם חייב@(Arrow("name"))</th>
+                        <th class="sortable" @onclick='() => SortBy("type")'>סוג@(Arrow("type"))</th>
+                        <th class="sortable" @onclick='() => SortBy("date")'>תאריך@(Arrow("date"))</th>
+                        <th class="sortable" @onclick='() => SortBy("current")'>@CurrentCaption@(Arrow("current"))</th>
+                        <th class="sortable" @onclick='() => SortBy("prev")'>@PrevCaption@(Arrow("prev"))</th>
+                        <th>טלפון 1</th>
+                        <th>טלפון 2</th>
+                        <th>תגובה</th>
+                        @if (answered)
+                        {
+                            <th>נענה בתאריך</th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in rows)
+                    {
+                        n++;
+                        <tr @key="row.ClientNumber">
+                            <td>@n</td>
+                            <td>@row.ClientNumber</td>
+                            <td>@row.Name</td>
+                            <td>@row.CallType</td>
+                            <td class="num">@row.CreatedDate?.ToString("dd/MM/yyyy HH:mm")</td>
+                            <td class="num">@row.CurrentDebt.ToString("N0")</td>
+                            <td class="num">@row.PrevDebt.ToString("N0")</td>
+                            <td class="num">@if (row.Phone1 != "") { <a href="tel:@Tel(row.Phone1)">@row.Phone1</a> }</td>
+                            <td class="num">@if (row.Phone2 != "") { <a href="tel:@Tel(row.Phone2)">@row.Phone2</a> }</td>
+                            <td>
+                                <select class="input" disabled="@_busy" @onchange="e => OnAnswerAsync(row, e)">
+                                    @if (row.RemarkId is null)
+                                    {
+                                        <option value="" selected>— בחר —</option>
+                                    }
+                                    @foreach (var rm in _remarks)
+                                    {
+                                        <option value="@rm.Id" selected="@(rm.Id == row.RemarkId)">@rm.Description</option>
+                                    }
+                                </select>
+                            </td>
+                            @if (answered)
+                            {
+                                <td class="num">@row.AnsweredDate?.ToString("dd/MM/yyyy HH:mm")</td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+}

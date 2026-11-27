@@ -5,8 +5,11 @@ namespace MunicipalDiscountWeb.Services;
 
 /// <summary>
 /// Reads the key/value rows from tbMainParameters, the same table the desktop
-/// app's ManParameters uses. Values are cached for the process; call
-/// <see cref="Reload"/> after editing them in ManParametersForm.
+/// app's ManParameters uses. Kept in memory and read again once a minute
+/// (user, 2026-11-27): a value changed in the parameters screen - the
+/// registry folder, say - takes effect within a minute, without restarting
+/// the service. Before this the values were read once for the life of the
+/// process. One small SELECT a minute costs nothing.
 ///
 /// Falls back to appsettings.json when a key is missing, so the app still
 /// runs on a machine where the parameter rows haven't been created yet.
@@ -15,7 +18,10 @@ public class AppParameters
 {
     private readonly IConfiguration _config;
     private readonly ILogger<AppParameters> _log;
+    private static readonly TimeSpan RefreshEvery = TimeSpan.FromMinutes(1);
+
     private Dictionary<string, string>? _cache;
+    private DateTime _loadedAtUtc;
     private readonly object _gate = new();
 
     public AppParameters(IConfiguration config, ILogger<AppParameters> log)
@@ -53,9 +59,11 @@ public class AppParameters
     {
         lock (_gate)
         {
-            if (_cache is not null) return _cache;
+            if (_cache is not null && DateTime.UtcNow - _loadedAtUtc < RefreshEvery)
+                return _cache;
 
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            _loadedAtUtc = DateTime.UtcNow;   // a failed read is retried in a minute, not on every call
             try
             {
                 using var conn = new SqlConnection(DatabaseConfig.ConnectionString);
@@ -70,6 +78,13 @@ public class AppParameters
             }
             catch (Exception ex)
             {
+                // A database hiccup on a refresh keeps the values already read
+                // rather than dropping every page onto the appsettings fallbacks.
+                if (_cache is not null)
+                {
+                    _log.LogWarning(ex, "Could not refresh tbMainParameters; keeping the values read before.");
+                    return _cache;
+                }
                 // The table may not exist on a fresh database — appsettings still works.
                 _log.LogWarning(ex, "Could not read tbMainParameters; falling back to appsettings.");
             }

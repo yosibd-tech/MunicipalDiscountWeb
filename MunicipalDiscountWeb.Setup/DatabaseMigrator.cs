@@ -61,11 +61,18 @@ public sealed class DatabaseMigrator
             baselined = true;
         }
 
+        // A database that already holds the municipality's data is backed up
+        // before the first new script: each script rolls back if it FAILS,
+        // but one that runs "successfully" with a mistake has no way back
+        // except a backup. Not for a database created just now.
+        var pending = scripts.Where(p => !applied.Contains(Path.GetFileName(p))).ToList();
+        if (!created && pending.Count > 0)
+            BackupBeforeUpdate(conn, database, packageVersion);
+
         var ran = new List<string>();
-        foreach (string path in scripts)
+        foreach (string path in pending)
         {
             string name = Path.GetFileName(path);
-            if (applied.Contains(name)) continue;
             RunScript(conn, path, packageVersion);
             ran.Add(name);
             _log($"הורץ: {name}");
@@ -74,6 +81,48 @@ public sealed class DatabaseMigrator
 
         Verify(conn, migrationsFolder);
         return new Result(created, baselined, ran);
+    }
+
+    // ── the backup before an update ───────────────────────────────────────
+
+    /// <summary>
+    /// A full COPY_ONLY backup (it does not disturb the weekly backup chain)
+    /// into SQL Server's own default backup folder - SQL Server writes the
+    /// file itself, as its service account, and that folder is always
+    /// writable for it. If the backup fails no script runs.
+    /// </summary>
+    private void BackupBeforeUpdate(SqlConnection conn, string database, string? packageVersion)
+    {
+        string? folder;
+        using (var cmd = new SqlCommand(
+                   "SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS NVARCHAR(4000))", conn))
+            folder = cmd.ExecuteScalar() as string;
+
+        if (string.IsNullOrWhiteSpace(folder))
+            throw new InvalidOperationException(
+                "לא נמצאה תיקיית הגיבוי של SQL Server, ולכן לא נעשה גיבוי לפני העדכון.\n" +
+                "לא הורץ אף סקריפט — מסד הנתונים לא שונה.");
+
+        string file = Path.Combine(folder,
+            $"{database}_before_{packageVersion ?? "dev"}_{DateTime.Now:yyyyMMdd_HHmm}.bak");
+
+        _log("גיבוי מסד הנתונים לפני העדכון...");
+        try
+        {
+            using var cmd = new SqlCommand(
+                $"BACKUP DATABASE [{database}] TO DISK = @file WITH COPY_ONLY, CHECKSUM, INIT, " +
+                "NAME = N'Before update'", conn);
+            cmd.Parameters.AddWithValue("@file", file);
+            cmd.CommandTimeout = 0;
+            cmd.ExecuteNonQuery();
+        }
+        catch (SqlException ex)
+        {
+            throw new InvalidOperationException(
+                "הגיבוי לפני העדכון נכשל, ולכן לא הורץ אף סקריפט — מסד הנתונים לא שונה.\n\n" +
+                $"({ex.Number}) {ex.Message}");
+        }
+        _log($"גיבוי נשמר: {file}");
     }
 
     // ── 1. the database ───────────────────────────────────────────────────

@@ -109,7 +109,6 @@ public class SetupForm : Form
 
     private readonly TextBox _ybdSource = Field();
     private readonly TextBox _ybdTarget = Field();
-    private readonly TextBox _workersAccount = Field();
 
     private readonly CheckBox _createYbdTasks = new()
     {
@@ -120,6 +119,27 @@ public class SetupForm : Form
 
     private readonly TextBox _taskAccount = Field();
     private readonly TextBox _taskPassword = Field();
+
+    /// <summary>
+    /// Offered when this machine already has an installation (its settings
+    /// file is in the install folder and its password readable here), and
+    /// then ticked: files and database only, nothing else touched.
+    /// </summary>
+    private readonly CheckBox _updateOnly = new()
+    {
+        Text = "עדכון גרסה בלבד — קבצים ומסד נתונים (ההגדרות, התיקיות והמשימות נשארות)",
+        AutoSize = true,
+        RightToLeft = RightToLeft.Yes,
+        Enabled = false,
+    };
+
+    private readonly Label _existingNote = new()
+    {
+        Text = "לא נמצאה התקנה קודמת במחשב זה — התקנה מלאה.",
+        AutoSize = true,
+        ForeColor = Color.DimGray,
+        Margin = new Padding(3, 0, 3, 6),
+    };
 
     private readonly Button _install = new()
     {
@@ -187,6 +207,7 @@ public class SetupForm : Form
             _sqlPassword.Enabled = !_useExistingPassword.Checked;
             _showPassword.Enabled = !_useExistingPassword.Checked;
         };
+        _updateOnly.CheckedChanged += (_, _) => ApplyMode();
         _installDesktop.CheckedChanged += (_, _) =>
         {
             _desktopSource.Enabled = _installDesktop.Checked;
@@ -196,8 +217,7 @@ public class SetupForm : Form
         {
             _ybdSource.Enabled = _installYbd.Checked;
             _ybdTarget.Enabled = _installYbd.Checked;
-            _workersAccount.Enabled = _installYbd.Checked;
-            _createYbdTasks.Enabled = _installYbd.Checked;
+            _createYbdTasks.Enabled = _installYbd.Checked && !_updateOnly.Checked;
             UpdateTaskFields();
         };
         _createYbdTasks.CheckedChanged += (_, _) => UpdateTaskFields();
@@ -207,6 +227,63 @@ public class SetupForm : Form
         _installDesktop.Checked = true;
         _createYbdTasks.Checked = true;
         _installYbd.Checked = true;
+
+        DetectExistingInstall();
+    }
+
+    /// <summary>
+    /// An installation already in the install folder: its server, database,
+    /// user and port are filled in from its settings file, the stored password
+    /// is used, and "update only" is offered - ticked, since running the
+    /// package again on an installed machine is almost always an update.
+    /// </summary>
+    private void DetectExistingInstall()
+    {
+        var existing = Installer.FindExisting(_target.Text.Trim());
+        if (existing is null) return;
+
+        _sqlServer.Text = existing.Server;
+        _sqlDatabase.Text = existing.Database;
+        _sqlUser.Text = existing.User;
+        _port.Text = existing.Port.ToString();
+        _useExistingPassword.Checked = true;
+
+        // An app not installed before is offered unticked; it can be ticked.
+        _installDesktop.Checked = File.Exists(Path.Combine(_desktopTarget.Text.Trim(), "MunicipalDiscount.exe"));
+        _installYbd.Checked = File.Exists(Path.Combine(_ybdTarget.Text.Trim(), "MonicipalYBD.exe"));
+
+        _existingNote.Text = $"נמצאה התקנה קיימת במחשב זה ({existing.Server} / {existing.Database}).";
+        _existingNote.ForeColor = Color.FromArgb(0, 110, 0);
+        _updateOnly.Enabled = true;
+        _updateOnly.Checked = true;
+    }
+
+    /// <summary>
+    /// Update only: everything that would change the municipality's setup is
+    /// greyed out - the values shown are the installed ones and are not written.
+    /// </summary>
+    private void ApplyMode()
+    {
+        bool update = _updateOnly.Checked;
+
+        foreach (Control c in new Control[]
+                 {
+                     _target, _registryFolder, _registryFile, _registryReader,
+                     _sqlServer, _sqlDatabase, _sqlUser, _port, _managerProfile,
+                     _useExistingPassword,
+                 })
+        {
+            c.Enabled = !update;
+        }
+
+        if (update) _useExistingPassword.Checked = true;
+        _sqlPassword.Enabled = !_useExistingPassword.Checked;
+        _showPassword.Enabled = !_useExistingPassword.Checked;
+
+        _createYbdTasks.Enabled = _installYbd.Checked && !update;
+        UpdateTaskFields();
+
+        _install.Text = update ? "עדכן גרסה" : "התקן";
     }
 
     // ── the screen ────────────────────────────────────────────────────────
@@ -318,6 +395,14 @@ public class SetupForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40F));
 
+        AddSection(grid, "סוג ההתקנה");
+        grid.Controls.Add(_existingNote, 1, grid.RowCount);
+        grid.SetColumnSpan(_existingNote, 2);
+        grid.RowCount++;
+        grid.Controls.Add(_updateOnly, 1, grid.RowCount);
+        grid.SetColumnSpan(_updateOnly, 2);
+        grid.RowCount++;
+
         AddSection(grid, "קבצי האפליקציה");
         AddRow(grid, "תיקיית המקור (publish):", _source, browse: true);
         AddRow(grid, "תיקיית ההתקנה:", _target, browse: true);
@@ -388,11 +473,9 @@ public class SetupForm : Form
 
         AddRow(grid, "תיקיית המקור:", _ybdSource, browse: true);
         AddRow(grid, "תיקיית ההתקנה:", _ybdTarget, browse: true);
-        AddRow(grid, "עובדי השיחות (חשבון / קבוצה):", _workersAccount);
 
         _ybdSource.Enabled = false;
         _ybdTarget.Enabled = false;
-        _workersAccount.Enabled = false;
 
         grid.Controls.Add(_createYbdTasks, 1, grid.RowCount);
         grid.SetColumnSpan(_createYbdTasks, 2);
@@ -411,7 +494,7 @@ public class SetupForm : Form
 
     private void UpdateTaskFields()
     {
-        bool on = _installYbd.Checked && _createYbdTasks.Checked;
+        bool on = _installYbd.Checked && _createYbdTasks.Checked && !_updateOnly.Checked;
         _taskAccount.Enabled = on;
         _taskPassword.Enabled = on;
     }
@@ -512,11 +595,6 @@ public class SetupForm : Form
         _ybdSource.Text = Directory.Exists(ybdBeside) ? ybdBeside : @"C:\MonicipalYBD\app";
         _ybdTarget.Text = @"C:\MonicipalYBD\app";
 
-        // Every signed-in user, by its name in this Windows' language. A
-        // narrower group (e.g. a domain group of the collection workers) can be
-        // typed instead.
-        _workersAccount.Text = Installer.AuthenticatedUsersName();
-
         // A dedicated account the installer creates (YbdRunnerAccount), not the
         // manager's own: the PC stays when the manager leaves, the account must
         // too. A personal account can still be typed in (then with its password).
@@ -529,6 +607,18 @@ public class SetupForm : Form
     {
         if (!Validate(out InstallOptions options)) return;
 
+        // An open app locks its files and uses the database the scripts change.
+        // Asked here, where the operator can close it and carry on.
+        for (var running = Installer.RunningApps(); running.Count > 0; running = Installer.RunningApps())
+        {
+            if (MessageBox.Show(this,
+                    "האפליקציות האלה פתוחות כעת במחשב (גם אצל משתמש אחר המחובר אליו):\n\n  " +
+                    string.Join("\n  ", running) +
+                    "\n\nיש לסגור אותן ואז ללחוץ \"נסה שוב\". משימה מתוזמנת שרצה — להמתין לסיומה.",
+                    "יש לסגור אפליקציות", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry)
+                return;
+        }
+
         _log.Clear();
         _logHost.Height = LogHeightRunning;
         _install.Enabled = false;
@@ -539,10 +629,16 @@ public class SetupForm : Form
             var installer = new Installer(Log, Step);
             await Task.Run(() => installer.Run(options));
 
-            MessageBox.Show(this,
-                $"ההתקנה הושלמה.\n\nכתובת לעובדים:\n{Installer.SiteAddress(options)}\n\n" +
-                $"קיצור דרך להעתקה לשולחן העבודה של כל עובד:\n{Installer.WorkerShortcutPath(options)}",
-                "הצלחה", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (options.UpdateOnly)
+                MessageBox.Show(this,
+                    $"העדכון הושלם — {Installer.PackageVersionDisplay}.\n\n" +
+                    "אפשר לפתוח את האפליקציות. הגרסה מופיעה בכותרת החלון ובתחתית האתר.",
+                    "הצלחה", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+                MessageBox.Show(this,
+                    $"ההתקנה הושלמה.\n\nכתובת לעובדים:\n{Installer.SiteAddress(options)}\n\n" +
+                    $"קיצור דרך להעתקה לשולחן העבודה של כל עובד:\n{Installer.WorkerShortcutPath(options)}",
+                    "הצלחה", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
@@ -750,8 +846,8 @@ public class SetupForm : Form
             InstallYbd = _installYbd.Checked,
             YbdSourceFolder = _ybdSource.Text.Trim(),
             YbdTargetFolder = _ybdTarget.Text.Trim(),
-            WorkersAccount = _workersAccount.Text.Trim(),
-            CreateYbdTasks = _installYbd.Checked && _createYbdTasks.Checked,
+            CreateYbdTasks = _installYbd.Checked && _createYbdTasks.Checked && !_updateOnly.Checked,
+            UpdateOnly = _updateOnly.Checked,
             TaskAccount = _taskAccount.Text.Trim(),
             TaskPassword = _taskPassword.Text,
         };

@@ -1,6 +1,5 @@
-﻿@page "/"
-@page "/eligibility"
-@attribute [Authorize]
+﻿@page "/eligibility"
+@attribute [Authorize(Policy = MunicipalDiscountWeb.Classes.WebPermissions.DiscountEligibility)]
 @rendermode InteractiveServer
 @inject EligibilityService Eligibility
 @inject FamilyRegistryService Registry
@@ -70,8 +69,8 @@
                     <div class="readonly-value">@(_client?.ClientName ?? "")</div>
                 </div>
 
-                @* Plain text, not type="date": no calendar popup and no value
-                   invented from today. The slashes are inserted while typing. *@
+                @* Plain text, not type="date": no calendar popup. Starts as
+                   today; the slashes are inserted while typing. *@
                 <div class="field">
                     <label for="reqdate">תאריך בקשה:</label>
                     <input id="reqdate" class="input input-date" type="text"
@@ -724,11 +723,14 @@
     private string _manualIncome = "";
 
     /// <summary>
-    /// תאריך בקשה, as the clerk typed it. Deliberately starts empty and is never
-    /// defaulted to today — the date decides which criteria version and which
-    /// rate version apply, so guessing it would quietly change the entitlement.
+    /// תאריך בקשה, as the clerk typed it. Starts as today (user, 2026-11-27:
+    /// most requests are checked the day they arrive). The date decides which
+    /// criteria version and which rate version apply, so an older request must
+    /// still get its own date: the box is selected when it gets the focus, and
+    /// typing replaces today. Not reset between clients, as before.
     /// </summary>
-    private string _requestDateText = "";
+    private string _requestDateText = DateTime.Today.ToString("dd/MM/yy",
+        System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
     /// מספר נכס לאזרח שאינו בקובץ החיוב. נדרש רק אז, ונשמר על שורת

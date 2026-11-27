@@ -329,3 +329,28 @@ h1:focus { outline: none; }
     left: 12px;
     top: 8px;
 }
+
+/* ---------- top-bar menu (only when a user has more than one page) ---------- */
+
+.topbar-nav { display: flex; gap: 4px; margin-inline-start: 16px; }
+.topbar-nav a {
+    color: #fff;
+    text-decoration: none;
+    font-size: 13px;
+    padding: 3px 10px;
+    border-radius: 4px;
+}
+.topbar-nav a:hover { background: rgba(255, 255, 255, .15); }
+.topbar-nav a.active { background: rgba(255, 255, 255, .25); }
+.topbar-start { display: flex; align-items: center; }
+
+/* ---------- collection calls page ---------- */
+
+.calls-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.calls-count { font-size: 13px; color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+.calls-grid th.sortable { cursor: pointer; user-select: none; }
+.calls-grid th.sortable:hover { background: var(--primary-dark); }
+.calls-grid td { white-space: nowrap; }
+.calls-grid select { min-width: 160px; }
+.calls-grid a { color: var(--primary); }

@@ -23,12 +23,26 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     {
         options.Cookie.Name = "MunicipalDiscount.Auth";
         options.LoginPath = "/login";
-        options.AccessDeniedPath = "/login";
-        options.ExpireTimeSpan = TimeSpan.FromHours(12);
+        // Signed in but without this page's permission: a page that says so and
+        // links to the pages they do have (sending them to /login looked like
+        // the sign-in had failed).
+        options.AccessDeniedPath = "/no-access";
+        // 30 minutes without a request signs the user out (user, 2026-11-27).
+        // The sign-in cookie is a session cookie, but Edge/Chrome often keep
+        // running after the window closes (startup boost, restore session), so
+        // only this timeout reliably brings a shared computer back to the login
+        // page. Sliding: each request renews it. The login page remembers the
+        // user name (Login.razor), so signing in again is just the password.
+        options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
         options.SlidingExpiration = true;
     });
 
-builder.Services.AddAuthorization();
+// One policy per page, named after its permission key (WebPermissions).
+builder.Services.AddAuthorization(options =>
+{
+    foreach (var page in WebPermissions.Pages)
+        options.AddPolicy(page.Key, p => p.RequireAssertion(ctx => WebPermissions.Has(ctx.User, page.Key)));
+});
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddHttpContextAccessor();
 
@@ -36,6 +50,7 @@ builder.Services.AddSingleton<AppParameters>();
 builder.Services.AddScoped<UserService>();
 builder.Services.AddScoped<EligibilityService>();
 builder.Services.AddScoped<FamilyRegistryService>();
+builder.Services.AddScoped<CallQueueService>();
 
 // Where the population-registry workbook is read from. "graph" downloads it from
 // SharePoint/OneDrive into memory and never writes it to disk, which is what
@@ -98,6 +113,14 @@ app.MapPost("/logout", async (HttpContext http) =>
     await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Redirect("/login");
 }).DisableAntiforgery();
+
+// The start page: the first page this user may open (eligibility for the
+// clerks, the call list for the phone-call workers), or the no-access page.
+app.MapGet("/", (HttpContext http) =>
+{
+    var first = WebPermissions.PagesFor(http.User).FirstOrDefault();
+    return Results.Redirect(first is null ? "/no-access" : "/" + first.Url);
+}).RequireAuthorization();
 
 app.MapRazorComponents<App>()
    .AddInteractiveServerRenderMode();

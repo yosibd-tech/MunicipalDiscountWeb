@@ -5,7 +5,11 @@
 #   <Output>\app\                                   the web app (dotnet publish)
 #   <Output>\desktop\                               the manager's desktop app
 #   <Output>\ybd\                                   the collection app (MonicipalYBD) + its Python scripts
-#   <Output>\SETUP.md                               the install steps
+#   <Output>\Installation Guides\                   the Word guides (docs\*.docx), this
+#                                                   version's "extra steps" document
+#                                                   (docs\versions) and SETUP.md
+#   <Output>\START_HERE.txt                         which guide is for which job
+#                                                   (from START_HERE.template.txt)
 #
 # The installer finds app\ and desktop\ by itself, because they sit beside its
 # own folder. Nothing here touches the database or installs anything.
@@ -132,7 +136,35 @@ $scriptFiles | Copy-Item -Destination $pkgMigrations -Force
 $devObjects | ForEach-Object { "$($_[0])`tdbo.$($_[1])" } |
     Set-Content -Path (Join-Path $pkgMigrations 'schema_objects.txt') -Encoding UTF8
 
-Copy-Item (Join-Path $PSScriptRoot 'SETUP.md') $Output -Force
+# Everything a person reads goes into one folder, so the top of the package
+# holds only START_HERE.txt, VERSION.txt and Setup\ (user, 2026-11-28). The
+# folder is rebuilt every time, so a guide removed from docs\ leaves the
+# package too. Only THIS version's "extra steps" document is copied.
+$guides = Join-Path $Output 'Installation Guides'
+if (Test-Path $guides) { Remove-Item $guides -Recurse -Force }
+New-Item -ItemType Directory -Force $guides | Out-Null
+$docs = Join-Path $PSScriptRoot 'docs'
+Get-ChildItem $docs -Filter '*.docx' -File | Where-Object { $_.Name -notlike '~$*' } |
+    Copy-Item -Destination $guides -Force
+Get-ChildItem (Join-Path $docs 'versions') -Filter "Version $Version - *.docx" -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike '~$*' } | Copy-Item -Destination $guides -Force
+Copy-Item (Join-Path $PSScriptRoot 'SETUP.md') $guides -Force
+$hasExtra = @(Get-ChildItem $guides -Filter "Version $Version - *.docx").Count -gt 0
+
+# A package built by an older script had SETUP.md at the top.
+$oldSetupMd = Join-Path $Output 'SETUP.md'
+if (Test-Path $oldSetupMd) { Remove-Item $oldSetupMd -Force }
+
+# The template is UTF-8 (it has Hebrew; this script stays ASCII). Lines marked
+# [extra] / [noextra] are kept only when this version has / has no
+# "extra steps" document.
+$keep = if ($hasExtra) { '[extra]' } else { '[noextra]' }
+$drop = if ($hasExtra) { '[noextra]' } else { '[extra]' }
+Get-Content (Join-Path $PSScriptRoot 'START_HERE.template.txt') -Encoding UTF8 |
+    Where-Object { -not $_.StartsWith($drop) } |
+    ForEach-Object { if ($_.StartsWith($keep)) { $_.Substring($keep.Length) } else { $_ } } |
+    ForEach-Object { $_.Replace('{VERSION}', $Version) } |
+    Set-Content -Path (Join-Path $Output 'START_HERE.txt') -Encoding UTF8
 
 Set-Content -Path (Join-Path $Output 'VERSION.txt') -Encoding UTF8 -Value @(
     "Version: $Version",

@@ -1,0 +1,30 @@
+Installation package - version {VERSION}
+==========================================
+
+All the guides are in the folder "Installation Guides".
+
+  New computer ................. 1 - New computer installation
+                                 (IT and SQL Server: guides 3 and 4; several computers: guide 5)
+  Computer already installed ... 2 - Updating the system
+[extra]                                 then the steps in "Version {VERSION} - extra steps"
+[noextra]                                 (this version has no extra steps)
+
+The only program to run:  Setup\MunicipalDiscountWeb.Setup.exe
+The folders app, desktop, ybd and Database belong to the installer - do not move or change them.
+Keep the previous package on the USB drive: it is the way back.
+
+------------------------------------------
+
+חבילת התקנה - גרסה {VERSION}
+
+כל המדריכים נמצאים בתיקייה "Installation Guides".
+
+  מחשב חדש ................. 1 - New computer installation
+                             (מחלקת מחשוב ו-SQL Server: מדריכים 3 ו-4; כמה מחשבים: מדריך 5)
+  מחשב שכבר מותקן (עדכון) ... 2 - Updating the system (HE)
+[extra]                             ואחר כך השלבים במסמך "Version {VERSION} - extra steps (HE)"
+[noextra]                             (לגרסה זו אין שלבים נוספים)
+
+התוכנה היחידה שמריצים:  Setup\MunicipalDiscountWeb.Setup.exe
+התיקיות app, desktop, ybd ו-Database שייכות לתוכנת ההתקנה - לא מזיזים ולא משנים אותן.
+את החבילה הקודמת משאירים בדיסק און קי: היא הדרך חזרה.

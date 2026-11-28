@@ -143,7 +143,7 @@ function Show-Status {
             Write-Host ("  [INFO]    SQL Server service $($s.Name): $($s.Status)") -ForegroundColor $color
         }
     } else {
-        Write-Host '  [MISSING] SQL Server (not installed here - see SQL_Server_Preparation.docx)' -ForegroundColor Yellow
+        Write-Host '  [MISSING] SQL Server (not installed here - see "4 - SQL Server preparation" in the package''s Installation Guides folder)' -ForegroundColor Yellow
     }
     return ,$missing
 }

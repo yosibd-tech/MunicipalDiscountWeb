@@ -32,7 +32,10 @@
    נוצרת התיקייה `C:\MunicipalDiscountWeb\InstallPackage_2026.10.1`:
    `Setup\` (תוכנת ההתקנה — רצה גם במחשב בלי .NET), `app\` (אתר ה-web),
    `desktop\` (אפליקציית ההנחות), `ybd\` (אפליקציית הגביה + סקריפטי ה-Python שלה),
-   `Database\Migrations\` (סקריפטי מסד הנתונים), `VERSION.txt`, `SETUP.md`.
+   `Database\Migrations\` (סקריפטי מסד הנתונים), `VERSION.txt`,
+   `START_HERE.txt` (איזה מדריך לאיזו עבודה), ו-`Installation Guides\` — כל מדריכי ה-Word
+   מ-`docs\`, מסמך "Version <גרסה> - extra steps" של הגרסה הזו אם יש (מ-`docs\versions\`),
+   והקובץ הזה (`SETUP.md`).
    אחרי כל שינוי קוד — לבנות גרסה חדשה ולהתקין שוב על השרת (ראו למטה).
 2. **אין צורך בגיבוי מסד הנתונים** — תוכנת ההתקנה בונה את המסד בעצמה (ראו ב.5).
 3. **קובץ רישום אוכלוסין** `YOSSI-APP-DATA.xlsx`.
@@ -110,7 +113,7 @@
 "עדכון גרסה בלבד": מחליפה קבצים, מגבה את מסד הנתונים (לתיקיית הגיבוי של SQL Server,
 `<מסד>_before_<גרסה>_<תאריך>.bak`) ומריצה רק סקריפטים חדשים — בלי לגעת בהגדרות,
 בפרמטרים, בתיקיות, בשיתופים, בקיצורי הדרך ובמשימות המתוזמנות. אם אחת האפליקציות פתוחה
-היא מבקשת לסגור אותה קודם. המדריך: `docs\Updating_the_System.docx` (וגרסה בעברית).
+היא מבקשת לסגור אותה קודם. המדריך: `docs\2 - Updating the system.docx` (וגרסה בעברית, `(HE)`).
 
 **הודעות שגיאה נפוצות** — תוכנת ההתקנה מסבירה אותן בעברית:
 כניסה נדחתה (אין Mixed Mode / `sa` מושבת), שרת לא נמצא (שם מופע שגוי / שירות SQL
@@ -361,6 +364,10 @@ http://<שם-המחשב-של-המנהל>:5000
 MunicipalDiscountWeb/
 ├─ SETUP.md
 ├─ build_install_package.ps1          בניית חבילת ההתקנה (סעיף 0)
+├─ START_HERE.template.txt            הטקסט של START_HERE.txt בחבילה
+├─ push_all_repos.bat                 push לשלושת המאגרים
+├─ docs/                              מדריכי ה-Word (נכנסים ל-Installation Guides בחבילה)
+│  └─ versions/                       "Version <גרסה> - extra steps" — שלבים נוספים של גרסה
 ├─ MunicipalDiscountWeb.sln
 ├─ MunicipalDiscountWeb.Setup/        תוכנת ההתקנה (Installer.cs = השלבים, SetupForm.cs = המסך)
 └─ MunicipalDiscountWeb/

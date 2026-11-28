@@ -14,6 +14,7 @@ public class SetupForm : Form
     private readonly TextBox _registryFolder = Field();
     private readonly TextBox _registryFile = Field();
     private readonly TextBox _registryReader = Field();
+    private readonly TextBox _registryWriter = Field();
 
     /// <summary>
     /// A dropdown of the SQL Server instances found on this machine, and still
@@ -268,7 +269,7 @@ public class SetupForm : Form
 
         foreach (Control c in new Control[]
                  {
-                     _target, _registryFolder, _registryFile, _registryReader,
+                     _target, _registryFolder, _registryFile, _registryReader, _registryWriter,
                      _sqlServer, _sqlDatabase, _sqlUser, _port, _managerProfile,
                      _useExistingPassword,
                  })
@@ -410,6 +411,7 @@ public class SetupForm : Form
         AddSection(grid, "קובץ רישום אוכלוסין");
         AddRow(grid, "תיקייה מאובטחת:", _registryFolder, browse: true);
         AddRow(grid, "שם הקובץ:", _registryFile);
+        AddRow(grid, "חשבון לעדכון הקובץ - מחשוב (רשות):", _registryWriter);
         AddRow(grid, "חשבון קריאה נוסף (רשות):", _registryReader);
 
         AddSection(grid, "מסד הנתונים");
@@ -833,6 +835,7 @@ public class SetupForm : Form
             RegistryFolder = _registryFolder.Text.Trim(),
             RegistryFileName = _registryFile.Text.Trim(),
             RegistryReaderAccount = _registryReader.Text.Trim(),
+            RegistryWriterAccount = _registryWriter.Text.Trim(),
             SqlServer = _sqlServer.Text.Trim(),
             SqlDatabase = _sqlDatabase.Text.Trim(),
             SqlUser = _sqlUser.Text.Trim(),
@@ -857,6 +860,26 @@ public class SetupForm : Form
 
         if (options.RegistryFolder.Length == 0 || options.RegistryFileName.Length == 0)
             return Refuse("יש להזין תיקייה ושם קובץ לרישום אוכלוסין");
+
+        // A mistyped account is caught here, before the install stops the
+        // service and copies files, not halfway through it.
+        if (!options.UpdateOnly)
+        {
+            foreach (var (account, caption) in new[]
+                     {
+                         (options.RegistryWriterAccount, "חשבון לעדכון הקובץ"),
+                         (options.RegistryReaderAccount, "חשבון קריאה נוסף"),
+                     })
+            {
+                if (account.Length == 0) continue;
+                try { new System.Security.Principal.NTAccount(account).Translate(typeof(System.Security.Principal.SecurityIdentifier)); }
+                catch
+                {
+                    return Refuse($"{caption}: לא נמצא חשבון בשם '{account}'.\n" +
+                                  "יש להזין שם משתמש או קבוצה קיימים (למשל DOMAIN\\IT-Registry או COMPUTER\\User), או להשאיר ריק.");
+                }
+            }
+        }
 
         // With the stored password, the install reads it itself - but it is
         // checked here, so a file that cannot be read is caught before the

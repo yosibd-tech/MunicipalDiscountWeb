@@ -393,8 +393,39 @@ public class Installer
             }
         }
 
+        // The account that replaces the file every month (IT). On the folder
+        // itself: list, read, create files, delete files - but not delete the
+        // folder or change its permissions. On the files in it: Modify, so a
+        // copy over the old file ("Replace") works.
+        if (!string.IsNullOrWhiteSpace(o.RegistryWriterAccount))
+        {
+            try
+            {
+                var writer = new NTAccount(o.RegistryWriterAccount.Trim());
+                writer.Translate(typeof(SecurityIdentifier));   // fails early if unknown
+                acl.AddAccessRule(new FileSystemAccessRule(
+                    writer,
+                    FileSystemRights.ReadAndExecute | FileSystemRights.Write |
+                    FileSystemRights.DeleteSubdirectoriesAndFiles,
+                    InheritanceFlags.None, PropagationFlags.None, AccessControlType.Allow));
+                acl.AddAccessRule(new FileSystemAccessRule(
+                    writer, FileSystemRights.Modify,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.InheritOnly, AccessControlType.Allow));
+                _log($"הורשאת עדכון הקובץ: {o.RegistryWriterAccount}");
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"לא נמצא חשבון בשם '{o.RegistryWriterAccount}':\n{ex.Message}\n\n" +
+                    "יש להזין שם משתמש או קבוצה קיימים (למשל DOMAIN\\IT-Registry) או להשאיר ריק.");
+            }
+        }
+
         info.SetAccessControl(acl);
-        _log("הורשאות הוגדרו: SYSTEM ומנהלים בלבד");
+        _log("הורשאות הוגדרו: SYSTEM ומנהלים" +
+             (string.IsNullOrWhiteSpace(o.RegistryReaderAccount) ? "" : ", קריאה לחשבון הנוסף") +
+             (string.IsNullOrWhiteSpace(o.RegistryWriterAccount) ? "" : ", עדכון לחשבון המחשוב"));
 
         string workbook = Path.Combine(o.RegistryFolder, o.RegistryFileName);
         _log(File.Exists(workbook)

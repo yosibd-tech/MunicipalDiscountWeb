@@ -29,3 +29,7 @@ packages/
 
 # Word/Excel lock files
 ~$*
+
+# Word lock and temporary files (an open document in docs\)
+~$*
+~WRL*.tmp

@@ -8,6 +8,7 @@ All the guides are in the folder "Installation Guides".
   Computer already installed ... 2 - Updating the system
 [extra]                                 then the steps in "Version {VERSION} - extra steps"
 [noextra]                                 (this version has no extra steps)
+  Registry file: permissions and the monthly update (for IT) ... 6 - Population registry file
 
 The only program to run:  Setup\MunicipalDiscountWeb.Setup.exe
 The folders app, desktop, ybd and Database belong to the installer - do not move or change them.
@@ -24,6 +25,7 @@ Keep the previous package on the USB drive: it is the way back.
   מחשב שכבר מותקן (עדכון) ... 2 - Updating the system (HE)
 [extra]                             ואחר כך השלבים במסמך "Version {VERSION} - extra steps (HE)"
 [noextra]                             (לגרסה זו אין שלבים נוספים)
+  קובץ רישום אוכלוסין: הרשאות ועדכון חודשי (לאיש המחשוב) ... 6 - Population registry file (HE)
 
 התוכנה היחידה שמריצים:  Setup\MunicipalDiscountWeb.Setup.exe
 התיקיות app, desktop, ybd ו-Database שייכות לתוכנת ההתקנה - לא מזיזים ולא משנים אותן.

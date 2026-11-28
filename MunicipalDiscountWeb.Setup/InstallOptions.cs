@@ -15,10 +15,18 @@ public class InstallOptions
     public string RegistryFileName { get; set; } = "";
 
     /// <summary>
-    /// A Windows account that may read the registry folder besides the
-    /// administrators — the worker who replaces the file. Empty for none.
+    /// A Windows account that may READ the registry folder besides the
+    /// administrators (it cannot replace the file). Empty for none.
     /// </summary>
     public string RegistryReaderAccount { get; set; } = "";
+
+    /// <summary>
+    /// The account (a user or a group) that replaces the registry file every
+    /// month - usually IT (user, 2026-11-28). It may add, replace and delete
+    /// files in the folder, but not delete the folder or change its
+    /// permissions. Empty when IT works as a local administrator anyway.
+    /// </summary>
+    public string RegistryWriterAccount { get; set; } = "";
 
     // ── the database ──
     public string SqlServer { get; set; } = "";

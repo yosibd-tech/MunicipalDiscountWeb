@@ -69,11 +69,14 @@ public class Installer
         if (full) OpenFirewallPort(o);
         StartService(o.ServiceName);
         VerifySite(o);
-        if (full) CreateWebShortcuts(o);
+        // An update makes the site shortcut only when it is missing - a 2026.11.1
+        // install could not, or it was renamed by hand (user, 2026-11-28).
+        if (full || !File.Exists(DesktopPath(WebShortcutName + ".url"))) CreateWebShortcuts(o);
 
         if (o.InstallDesktop) InstallDesktopApp(o);
         if (o.InstallYbd) InstallYbdApp(o);
         if (full && o.InstallYbd && o.CreateYbdTasks) CreateYbdTasks(o);
+        CreateWorkFolders(o);
 
         RecordInstalledVersion(o);
 
@@ -719,7 +722,8 @@ public class Installer
     // Server, IIS and the protected registry folder rely on those.
     private static readonly (string Table, string SystemRoot, string WorkName, string[] Moved)[] WorkFolderSets =
     {
-        ("tbGAppSettings",   @"C:\MonicipalYBD",      "MonicipalYBD",      new[] { "Import", "Reports", "LegalProceedings" }),
+        // HelperFiles: the collection app's helper folders moved out of Import (0019, 2026-11-28).
+        ("tbGAppSettings",   @"C:\MonicipalYBD",      "MonicipalYBD",      new[] { "Import", "Reports", "LegalProceedings", "HelperFiles" }),
         ("tbMainParameters", @"C:\MunicipalDiscount", "MunicipalDiscount", new[] { "Import", "Reports", "HelperFiles" }),
     };
 
@@ -995,9 +999,96 @@ public class Installer
             }
         }
 
-        if (!o.UpdateOnly)
+        // An update keeps an existing shortcut and makes a missing one: the
+        // 2026.11.1 installer could not save a Hebrew-named shortcut on the test
+        // machine (user, 2026-11-28).
+        if (!o.UpdateOnly || !File.Exists(DesktopPath("ניהול הנחות.lnk")))
             CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"),
                            "ניהול הנחות");
+    }
+
+    /// <summary>A file on the all-users desktop, where the shortcuts are made.</summary>
+    private static string DesktopPath(string fileName) =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), fileName);
+
+    /// <summary>
+    /// Every work folder both apps' parameters point to - imports, reports,
+    /// legal files, helper files (worker details, banks, asset / service / debt
+    /// kinds ...), logs, backups - is created here, in a full install and in an
+    /// update (user, 2026-11-28). Before this the apps made each folder only
+    /// when first used, so a file dialog opened in whatever folder Windows
+    /// remembered.
+    ///
+    /// Only folders under the apps' own roots are made: C:\MonicipalYBD,
+    /// C:\MunicipalDiscount and C:\Users\name\MonicipalYBD or \MunicipalDiscount.
+    /// Files (a value with an extension) and the population-registry folder
+    /// (made with its own permissions by CreateRegistryFolder) are skipped.
+    /// </summary>
+    private void CreateWorkFolders(InstallOptions o)
+    {
+        _step("תיקיות העבודה של שתי האפליקציות");
+
+        var values = new List<string>();
+        string registry = "";
+        using (var conn = new SqlConnection(ConnectionString(o)))
+        {
+            conn.Open();
+            foreach (string table in new[] { "tbGAppSettings", "tbMainParameters" })
+            {
+                using var cmd = new SqlCommand($"SELECT [Key], [Value] FROM {table}", conn);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    string key = reader.IsDBNull(0) ? "" : reader.GetString(0);
+                    string value = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim();
+                    if (key == "FamilyRegistryDir") registry = value;
+                    else if (value.Length > 0) values.Add(value);
+                }
+            }
+        }
+
+        string? registryFull = registry.Length > 0 && Path.IsPathFullyQualified(registry)
+            ? Path.GetFullPath(registry).TrimEnd('\\') + "\\" : null;
+
+        int made = 0, existed = 0;
+        foreach (string value in values.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!IsWorkFolder(value)) continue;
+            string full = Path.GetFullPath(value).TrimEnd('\\');
+            if (registryFull != null &&
+                (full + "\\").StartsWith(registryFull, StringComparison.OrdinalIgnoreCase)) continue;
+
+            try
+            {
+                if (Directory.Exists(full)) { existed++; continue; }
+                Directory.CreateDirectory(full);
+                made++;
+                _log($"נוצרה: {full}");
+            }
+            catch (Exception ex)
+            {
+                _log($"שים לב: התיקייה {full} לא נוצרה ({ex.Message})");
+            }
+        }
+        _log($"תיקיות עבודה: נוצרו {made}, היו קיימות {existed}");
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex WorkRootPattern = new(
+        @"^[A-Za-z]:\\(MonicipalYBD|MunicipalDiscount)(\\|$)|^[A-Za-z]:\\Users\\[^\\]+\\(MonicipalYBD|MunicipalDiscount)(\\|$)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static readonly System.Text.RegularExpressions.Regex AppFolderPattern = new(
+        @"\\app(\\|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>A folder (no extension) under one of the apps' own roots.</summary>
+    private static bool IsWorkFolder(string value)
+    {
+        if (!Path.IsPathFullyQualified(value)) return false;
+        if (value.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return false;
+        string full = Path.GetFullPath(value).TrimEnd('\\');
+        if (Path.HasExtension(full)) return false;                    // a file (.exe, .json, .xlsx ...)
+        if (AppFolderPattern.IsMatch(full)) return false;             // the apps' own folders
+        return WorkRootPattern.IsMatch(full);
     }
 
     /// <summary>
@@ -1091,13 +1182,17 @@ public class Installer
         }
 
         // An update keeps the municipality's settings file as it was (its
-        // ReportsBaseFolder included) and leaves paths, folders, shares and
-        // the shortcut alone. (No earlier settings file = the app is new on
-        // this machine, so it is set up in full even during an update.)
+        // ReportsBaseFolder included) and leaves paths alone. (No earlier
+        // settings file = the app is new on this machine, so it is set up in
+        // full even during an update.) A missing shortcut is made - the
+        // 2026.11.1 installer could not, on the test machine (user, 2026-11-28);
+        // the work folders are made by CreateWorkFolders.
         if (o.UpdateOnly && File.Exists(settingsPath + ".bak"))
         {
             File.Copy(settingsPath + ".bak", settingsPath, overwrite: true);
             _log("קובץ ההגדרות הקיים הוחזר למקומו — לא שונה דבר");
+            if (!File.Exists(DesktopPath("ניהול גביית ארנונה.lnk")))
+                CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
             return;
         }
 

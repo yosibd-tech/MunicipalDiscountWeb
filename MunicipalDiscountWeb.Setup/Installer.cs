@@ -69,9 +69,9 @@ public class Installer
         if (full) OpenFirewallPort(o);
         StartService(o.ServiceName);
         VerifySite(o);
-        // An update makes the site shortcut only when it is missing - a 2026.11.1
-        // install could not, or it was renamed by hand (user, 2026-11-28).
-        if (full || !File.Exists(DesktopPath(WebShortcutName + ".url"))) CreateWebShortcuts(o);
+        // Every run - an update too - writes the site shortcut afresh, with
+        // this machine's address (user, 2026-12-11).
+        CreateWebShortcuts(o);
 
         if (o.InstallDesktop) InstallDesktopApp(o);
         if (o.InstallYbd) InstallYbdApp(o);
@@ -1067,17 +1067,10 @@ public class Installer
             }
         }
 
-        // An update keeps an existing shortcut and makes a missing one: the
-        // 2026.11.1 installer could not save a Hebrew-named shortcut on the test
-        // machine (user, 2026-11-28).
-        if (!o.UpdateOnly || !File.Exists(DesktopPath("ניהול הנחות.lnk")))
-            CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"),
-                           "ניהול הנחות");
+        // Every run - an update too - removes the old shortcuts to the app and
+        // makes a new one on the desktop (user, 2026-12-11).
+        CreateShortcut(Path.Combine(o.DesktopTargetFolder, "MunicipalDiscount.exe"), "ניהול הנחות", o);
     }
-
-    /// <summary>A file on the all-users desktop, where the shortcuts are made.</summary>
-    private static string DesktopPath(string fileName) =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), fileName);
 
     /// <summary>
     /// Every work folder both apps' parameters point to - imports, reports,
@@ -1232,9 +1225,12 @@ public class Installer
     /// <summary>
     /// A shortcut on the all-users desktop. Done through WScript.Shell because
     /// a .lnk is a COM object and writing one by hand is not worth the code.
+    /// First every older shortcut to the same program is removed (see
+    /// RemoveOldShortcuts), so after an update the desktop never keeps one that
+    /// opens an earlier copy.
     /// A failure here does not fail the install — the app is already in place.
     /// </summary>
-    private void CreateShortcut(string targetExe, string name)
+    private void CreateShortcut(string targetExe, string name, InstallOptions o)
     {
         try
         {
@@ -1247,6 +1243,8 @@ public class Installer
                 _log("שים לב: לא ניתן היה ליצור קיצור דרך בשולחן העבודה");
                 return;
             }
+
+            RemoveOldShortcuts(shellType, Path.GetFileName(targetExe), o);
 
             // WScript.Shell cannot save under a Hebrew file name when Windows'
             // language for non-Unicode programs is not Hebrew ("Unable to save
@@ -1268,6 +1266,66 @@ public class Installer
         catch (Exception ex)
         {
             _log($"שים לב: קיצור הדרך לא נוצר ({ex.Message})");
+        }
+    }
+
+    /// <summary>
+    /// Deletes every .lnk that starts a program named <paramref name="exeName"/>
+    /// - wherever that program sits (an earlier install folder, a copied demo
+    /// folder) - from the all-users desktop, the desktop of the user running
+    /// the installer, the manager's desktop, and both Start menus. Shortcuts to
+    /// a developer's build (a path under \source\repos\) are left alone, so
+    /// running the installer on the development machine does not remove them.
+    /// One that cannot be read or deleted is reported and skipped.
+    /// </summary>
+    private void RemoveOldShortcuts(Type shellType, string exeName, InstallOptions o)
+    {
+        var folders = new List<string>
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+        };
+        if (!string.IsNullOrWhiteSpace(o.ManagerProfileFolder))
+        {
+            folders.Add(Path.Combine(o.ManagerProfileFolder, "Desktop"));
+            folders.Add(Path.Combine(o.ManagerProfileFolder, "OneDrive", "Desktop"));
+        }
+
+        dynamic shell = Activator.CreateInstance(shellType)!;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string folder in folders.Where(f => f.Length > 0 && Directory.Exists(f)))
+        {
+            bool recurse = !folder.EndsWith("Desktop", StringComparison.OrdinalIgnoreCase);
+            IEnumerable<string> links;
+            try
+            {
+                links = Directory.EnumerateFiles(folder, "*.lnk",
+                    recurse ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly).ToList();
+            }
+            catch (Exception ex)
+            {
+                _log($"שים לב: לא ניתן היה לבדוק קיצורי דרך ב-{folder} ({ex.Message})");
+                continue;
+            }
+
+            foreach (string link in links)
+            {
+                if (!seen.Add(Path.GetFullPath(link))) continue;
+                try
+                {
+                    string target = (string)shell.CreateShortcut(link).TargetPath ?? "";
+                    if (!string.Equals(Path.GetFileName(target), exeName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (target.Contains(@"\source\repos\", StringComparison.OrdinalIgnoreCase)) continue;
+                    File.Delete(link);
+                    _log($"הוסר קיצור דרך ישן: {link} (הפנה אל {target})");
+                }
+                catch (Exception ex)
+                {
+                    _log($"שים לב: קיצור הדרך {link} לא הוסר ({ex.Message})");
+                }
+            }
         }
     }
 
@@ -1329,8 +1387,7 @@ public class Installer
         {
             File.Copy(settingsPath + ".bak", settingsPath, overwrite: true);
             _log("קובץ ההגדרות הקיים הוחזר למקומו — לא שונה דבר");
-            if (!File.Exists(DesktopPath("ניהול גביית ארנונה.lnk")))
-                CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
+            CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה", o);
             return;
         }
 
@@ -1356,7 +1413,7 @@ public class Installer
         UpdateYbdPaths(o);
         CreateYbdFolders(o);
 
-        CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה");
+        CreateShortcut(Path.Combine(o.YbdTargetFolder, exeName), "ניהול גביית ארנונה", o);
     }
 
     /// <summary>

@@ -142,6 +142,31 @@ public class SetupForm : Form
         Margin = new Padding(3, 0, 3, 6),
     };
 
+    // ── the GoSupport license ──
+    private readonly TextBox _fingerprint = new()
+    {
+        Dock = DockStyle.Fill,
+        Margin = new Padding(3, 3, 3, 6),
+        ReadOnly = true,
+        BackColor = Color.White,
+        Font = new Font("Consolas", 10F),
+        RightToLeft = RightToLeft.No,
+        TextAlign = HorizontalAlignment.Left,
+    };
+
+    private readonly Button _copyFingerprint = new() { Text = "העתק", AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+    private readonly Button _loadLicense = new() { Text = "טעינת קובץ רישיון...", AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
+
+    private readonly Label _licenseStatus = new()
+    {
+        Text = "",
+        AutoSize = true,
+        ForeColor = Color.DimGray,
+        Margin = new Padding(3, 0, 3, 6),
+    };
+
+    private string _licenseSourceFolder = "";
+
     private readonly Button _install = new()
     {
         Text = "התקן",
@@ -202,6 +227,8 @@ public class SetupForm : Form
         _testDatabase.Click += OnTestDatabaseClick;
         _migrateDatabase.Click += OnMigrateDatabaseClick;
         _resetAdmin.Click += OnResetAdminClick;
+        _copyFingerprint.Click += OnCopyFingerprintClick;
+        _loadLicense.Click += OnLoadLicenseClick;
 
         _useExistingPassword.CheckedChanged += (_, _) =>
         {
@@ -491,6 +518,31 @@ public class SetupForm : Form
         _taskAccount.Enabled = false;
         _taskPassword.Enabled = false;
 
+        AddSection(grid, "רישיון");
+        AddRow(grid, "טביעת האצבע של השרת:", _fingerprint);
+
+        var licenseTools = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            Margin = new Padding(0, 2, 0, 2),
+        };
+        licenseTools.Controls.Add(_copyFingerprint);
+        licenseTools.Controls.Add(_loadLicense);
+        licenseTools.Controls.Add(new Label
+        {
+            Text = "שלחו לספק את טביעת האצבע לקבלת רישיון",
+            AutoSize = true,
+            Margin = new Padding(0, 6, 0, 0),
+        });
+        grid.Controls.Add(licenseTools, 1, grid.RowCount);
+        grid.SetColumnSpan(licenseTools, 2);
+        grid.RowCount++;
+
+        grid.Controls.Add(_licenseStatus, 1, grid.RowCount);
+        grid.SetColumnSpan(_licenseStatus, 2);
+        grid.RowCount++;
+
         return grid;
     }
 
@@ -601,6 +653,57 @@ public class SetupForm : Form
         // manager's own: the PC stays when the manager leaves, the account must
         // too. A personal account can still be typed in (then with its password).
         _taskAccount.Text = YbdRunnerAccount.Name;
+
+        // GoSupportLicense.exe travels in package\license (build_install_package.ps1).
+        _licenseSourceFolder = Path.Combine(package, "license");
+        try { _fingerprint.Text = GoSupport.Licensing.LicenseService.CurrentFingerprint; }
+        catch (Exception ex) { _fingerprint.Text = ""; _licenseStatus.Text = "לא ניתן לחשב טביעת אצבע: " + ex.Message; return; }
+        ShowLicenseStatus();
+    }
+
+    // One line per app: what the license on this server says today.
+    private void ShowLicenseStatus()
+    {
+        try
+        {
+            _licenseStatus.Text = string.Join("\n", GoSupport.Licensing.LicensedApp.All.Select(app =>
+                $"{GoSupport.Licensing.LicensedApp.HebrewName(app)}: " +
+                GoSupport.Licensing.LicenseService.Check(app).Message));
+        }
+        catch (Exception ex) { _licenseStatus.Text = "בדיקת הרישיון נכשלה: " + ex.Message; }
+    }
+
+    private void OnCopyFingerprintClick(object? sender, EventArgs e)
+    {
+        if (_fingerprint.Text.Length == 0) return;
+        try { Clipboard.SetText(_fingerprint.Text); } catch { return; }
+        MessageBox.Show(this, $"טביעת האצבע הועתקה:\n{_fingerprint.Text}\n\nשלחו אותה לספק לקבלת רישיון.",
+            "רישיון", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    // The installer runs elevated, so it installs the file itself (same as a
+    // double-click on the .golic file once the association is registered).
+    private void OnLoadLicenseClick(object? sender, EventArgs e)
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "בחירת קובץ רישיון",
+            Filter = "קובץ רישיון (*.golic)|*.golic",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            GoSupport.Licensing.LicenseService.PrepareStorage();
+            var doc = GoSupport.Licensing.LicenseService.Apply(dialog.FileName);
+            ShowLicenseStatus();
+            MessageBox.Show(this, $"הרישיון הותקן בהצלחה.\nרשות: {doc.Municipality}\n\n{_licenseStatus.Text}",
+                "רישיון", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "הרישיון לא הותקן.\n\n" + ex.Message, "רישיון",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     // ── running it ────────────────────────────────────────────────────────
@@ -639,8 +742,10 @@ public class SetupForm : Form
             else
                 MessageBox.Show(this,
                     $"ההתקנה הושלמה.\n\nכתובת לעובדים:\n{Installer.SiteAddress(options)}\n\n" +
-                    $"קיצור דרך להעתקה לשולחן העבודה של כל עובד:\n{Installer.WorkerShortcutPath(options)}",
+                    $"קיצור דרך להעתקה לשולחן העבודה של כל עובד:\n{Installer.WorkerShortcutPath(options)}\n\n" +
+                    $"טביעת האצבע של השרת (שלחו לספק לקבלת רישיון):\n{_fingerprint.Text}",
                     "הצלחה", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ShowLicenseStatus();
         }
         catch (Exception ex)
         {
@@ -853,6 +958,7 @@ public class SetupForm : Form
             UpdateOnly = _updateOnly.Checked,
             TaskAccount = _taskAccount.Text.Trim(),
             TaskPassword = _taskPassword.Text,
+            LicenseSourceFolder = _licenseSourceFolder,
         };
 
         if (options.SourceFolder.Length == 0 || options.TargetFolder.Length == 0)

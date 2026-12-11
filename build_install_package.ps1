@@ -45,7 +45,9 @@ if ($Version -notmatch '^\d{4}\.(1[0-2]|[1-9])\.\d{1,4}$') {
     throw "Version must be YYYY.M.N (e.g. 2026.10.1) - got '$Version'."
 }
 $Output = "${Output}_$Version"
-$versionArgs = @("-p:Version=$Version")
+# EnforceLicense turns on the GoSupport license check in every app
+# (ENFORCE_LICENSE); a plain dotnet build on the developer's machine skips it.
+$versionArgs = @("-p:Version=$Version", "-p:EnforceLicense=true")
 
 $repos   = Split-Path $PSScriptRoot -Parent
 $web     = Join-Path $PSScriptRoot 'MunicipalDiscountWeb\MunicipalDiscountWeb.csproj'
@@ -53,6 +55,17 @@ $setup   = Join-Path $PSScriptRoot 'MunicipalDiscountWeb.Setup\MunicipalDiscount
 $desktop = Join-Path $repos 'MunicipalDiscount\MunicipalDiscount.csproj'
 $ybd     = Join-Path $repos 'MonicipalYBD\MonicipalYBD.csproj'
 $migrations = Join-Path $repos 'MonicipalYBD\Database\Migrations'
+$licenseApply = Join-Path $repos 'GoSupportLicensing\LicenseApply\LicenseApply.csproj'
+$publicKey    = Join-Path $repos 'GoSupportLicensing\LicenseCore\PublicKey.pem'
+
+# ── license public key (before anything is built) ─────────────────────────
+# Every app verifies licenses with the public key compiled into LicenseCore.
+# A package built without it would lock every app on every server.
+if (-not (Test-Path $publicKey) -or -not ((Get-Content $publicKey -Raw) -match 'BEGIN PUBLIC KEY')) {
+    throw ("The license public key is not set: $publicKey`n" +
+           "Create the signing key in LicenseGenerator (Create new key - one time only) and export the public key into that file.")
+}
+Write-Host "License public key: set." -ForegroundColor Green
 
 # ── database completeness check (before anything is built) ──────────────
 # Objects SSMS adds for database diagrams, and the installer's own record
@@ -121,6 +134,11 @@ Publish 'Installer' $setup (Join-Path $Output 'Setup') @(
 Publish 'Desktop app' $desktop (Join-Path $Output 'desktop') @()
 
 Publish 'Collection app (MonicipalYBD)' $ybd (Join-Path $Output 'ybd') @()
+
+# GoSupportLicense.exe: opens an emailed .golic file and installs the license
+# for all three apps. The installer copies it under Program Files and
+# registers the .golic double-click.
+Publish 'License handler (GoSupportLicense)' $licenseApply (Join-Path $Output 'license') @()
 
 # MonicipalYBD's build output does not carry its Python scripts - it looks for
 # them at PythonScripts\PythonScripts\Scripts beside its exe, so they go there.

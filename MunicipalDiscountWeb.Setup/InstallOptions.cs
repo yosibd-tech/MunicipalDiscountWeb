@@ -89,4 +89,7 @@ public class InstallOptions
     /// firewall rule or scheduled tasks are written.
     /// </summary>
     public bool UpdateOnly { get; set; }
+
+    // ── the GoSupport license handler (package\license\GoSupportLicense.exe) ──
+    public string LicenseSourceFolder { get; set; } = "";
 }

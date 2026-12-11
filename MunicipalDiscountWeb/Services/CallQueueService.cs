@@ -11,6 +11,22 @@ public sealed record CallRow(
 
 public sealed record RemarkOption(int Id, string Description);
 
+/// <summary>
+/// One row of the client's debt: an asset held in a given year, with the
+/// balance still open. The client holds several assets, each of which may
+/// carry open years, so GetClientAssetsAsync returns a list.
+/// </summary>
+public sealed record AssetDetail(
+    int OriginalYear, decimal ServiceBalance, long AssetNumber,
+    int AssetType, decimal? AssetSize, string KindName);
+
+/// <summary>
+/// Everything the details dialog needs for one client, in a single round-trip:
+/// the name as it should appear in the dialog (LastName FirstName — surname
+/// first, as the manager reads it in the files), and the per-asset × year rows.
+/// </summary>
+public sealed record ClientDetails(string ClientName, List<AssetDetail> Rows);
+
 public enum SaveResult { Answered, Resolved, NotFound }
 
 /// <summary>
@@ -72,6 +88,67 @@ public class CallQueueService
                 AnsweredDate: r.IsDBNull(11) ? null : r.GetDateTime(11)));
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The client's name (surname first, as the manager reads it) together
+    /// with the open balances, one row per asset × year. Feeds the read-only
+    /// details dialog on the collection-calls page; the kind name is looked up
+    /// from tbGAssetKinds so the worker sees "מגורים" rather than a bare code.
+    ///
+    /// Two queries on one open connection, not a JOIN: a plain join would
+    /// repeat the client name on every asset row and still need a MAX() to
+    /// collapse a company/private mismatch across balances.
+    /// </summary>
+    public async Task<ClientDetails> GetClientAssetsAsync(int clientNumber)
+    {
+        await using var conn = new SqlConnection(DatabaseConfig.ConnectionString);
+        await conn.OpenAsync();
+
+        // CompanyName wins when present (it is the whole name for a business);
+        // otherwise LastName then FirstName — surname first, which is how the
+        // files and the printed lists read.
+        string clientName = "";
+        await using (var nameCmd = new SqlCommand(@"
+            SELECT CASE
+                       WHEN LTRIM(RTRIM(ISNULL(MAX(CompanyName), N''))) <> N''
+                            THEN MAX(CompanyName)
+                       ELSE LTRIM(RTRIM(
+                                ISNULL(MAX(LastName),  N'') + N' ' +
+                                ISNULL(MAX(FirstName), N'')))
+                   END
+            FROM   tbGOutstandingBalances
+            WHERE  ClientNumber = @cn;", conn))
+        {
+            nameCmd.Parameters.Add("@cn", SqlDbType.Int).Value = clientNumber;
+            object? n = await nameCmd.ExecuteScalarAsync();
+            clientName = n is null or DBNull ? "" : n.ToString() ?? "";
+        }
+
+        var rows = new List<AssetDetail>();
+        await using (var cmd = new SqlCommand(@"
+            SELECT ob.OriginalYear, ob.ServiceBalance, ob.AssetNumber, ob.AssetType,
+                   ob.AssetSize, k.Name
+            FROM        tbGOutstandingBalances ob
+            LEFT   JOIN tbGAssetKinds          k ON k.Code = ob.AssetType
+            WHERE  ob.ClientNumber = @cn
+            ORDER  BY ob.AssetNumber, ob.OriginalYear;", conn))
+        {
+            cmd.Parameters.Add("@cn", SqlDbType.Int).Value = clientNumber;
+            await using var r = await cmd.ExecuteReaderAsync();
+            while (await r.ReadAsync())
+            {
+                rows.Add(new AssetDetail(
+                    OriginalYear:   r.GetInt32(0),
+                    ServiceBalance: r.GetDecimal(1),
+                    AssetNumber:    r.GetInt64(2),
+                    AssetType:      r.GetInt32(3),
+                    AssetSize:      r.IsDBNull(4) ? null : r.GetDecimal(4),
+                    KindName:       r.IsDBNull(5) ? "" : r.GetString(5)));
+            }
+        }
+
+        return new ClientDetails(clientName, rows);
     }
 
     public async Task<List<RemarkOption>> GetRemarksAsync()

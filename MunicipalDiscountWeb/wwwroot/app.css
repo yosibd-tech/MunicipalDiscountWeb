@@ -348,6 +348,15 @@ h1:focus { outline: none; }
 
 .calls-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .calls-count { font-size: 13px; color: var(--muted); }
+
+.calls-grid td.select-cell, .calls-grid th:first-child { width: 28px; text-align: center; }
+.calls-grid td.select-cell input { margin: 0; }
+
+.details-modal { min-width: 640px; max-width: 95vw; max-height: 85vh; overflow: auto; }
+.details-head {
+    display: flex; flex-wrap: wrap; gap: 24px;
+    padding: 6px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px;
+}
 .table-scroll { overflow-x: auto; }
 .calls-grid th.sortable { cursor: pointer; user-select: none; }
 .calls-grid th.sortable:hover { background: var(--primary-dark); }

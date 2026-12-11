@@ -22,6 +22,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The GoSupport license: storage preparation, fingerprint, installing a
+         .golic file. Public key only - never the signing key. -->
+    <ProjectReference Include="..\..\GoSupportLicensing\LicenseCore\LicenseCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The web app's own encryptor, linked rather than copied: the Entropy
          value must stay identical or the password it writes cannot be read
          back by the app that has to use it. -->

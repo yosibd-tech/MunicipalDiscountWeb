@@ -11,8 +11,11 @@ All the guides are in the folder "Installation Guides".
   Registry file: permissions and the monthly update (for IT) ... 6 - Population registry file
 
 The only program to run:  Setup\MunicipalDiscountWeb.Setup.exe
-The folders app, desktop, ybd and Database belong to the installer - do not move or change them.
+The folders app, desktop, ybd, license and Database belong to the installer - do not move or change them.
 Keep the previous package on the USB drive: it is the way back.
+
+License: the installer shows this server's fingerprint (section "רישיון") - send it to the
+provider. Double-click the .golic file the provider emails back to install the license.
 
 ------------------------------------------
 
@@ -28,5 +31,8 @@ Keep the previous package on the USB drive: it is the way back.
   קובץ רישום אוכלוסין: הרשאות ועדכון חודשי (לאיש המחשוב) ... 6 - Population registry file (HE)
 
 התוכנה היחידה שמריצים:  Setup\MunicipalDiscountWeb.Setup.exe
-התיקיות app, desktop, ybd ו-Database שייכות לתוכנת ההתקנה - לא מזיזים ולא משנים אותן.
+התיקיות app, desktop, ybd, license ו-Database שייכות לתוכנת ההתקנה - לא מזיזים ולא משנים אותן.
 את החבילה הקודמת משאירים בדיסק און קי: היא הדרך חזרה.
+
+רישיון: תוכנת ההתקנה מציגה את טביעת האצבע של השרת (סעיף "רישיון") - שולחים אותה לספק.
+את קובץ הרישיון (.golic) שהספק שולח בדואר פותחים בלחיצה כפולה בשרת.

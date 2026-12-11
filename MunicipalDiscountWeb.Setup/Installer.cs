@@ -77,6 +77,7 @@ public class Installer
         if (o.InstallYbd) InstallYbdApp(o);
         if (full && o.InstallYbd && o.CreateYbdTasks) CreateYbdTasks(o);
         CreateWorkFolders(o);
+        InstallLicenseHandler(o);
 
         RecordInstalledVersion(o);
 
@@ -84,6 +85,73 @@ public class Installer
         _log("");
         _log($"כתובת לעובדים:  {SiteAddress(o)}");
         _log($"קיצור דרך לעובדים:  {WorkerShortcutPath(o)}");
+        _log($"טביעת האצבע של השרת (לרישיון):  {GoSupport.Licensing.LicenseService.CurrentFingerprint}");
+    }
+
+    // ── the GoSupport license ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Where GoSupportLicense.exe lives. Under Program Files, never ProgramData:
+    /// the exe runs elevated (it writes HKLM), so ordinary users must not be
+    /// able to replace it.
+    /// </summary>
+    public static readonly string LicenseHandlerFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GoSupport", "License");
+
+    public const string LicenseHandlerExe = "GoSupportLicense.exe";
+
+    /// <summary>
+    /// In a full install and in an update: copies the license handler, prepares
+    /// the machine-wide license storage (ProgramData folder + HKLM key that the
+    /// apps, run as ordinary users, may update), and registers the .golic file
+    /// association, so the emailed license file installs with a double-click.
+    /// Failures are reported, not thrown: the apps are installed by now, and a
+    /// license can still be installed later from the installer's button.
+    /// </summary>
+    private void InstallLicenseHandler(InstallOptions o)
+    {
+        _step("רישיון — כלי התקנת הרישיון");
+
+        try
+        {
+            GoSupport.Licensing.LicenseService.PrepareStorage();
+            _log("אחסון הרישיון הוכן (ProgramData + רישום)");
+        }
+        catch (Exception ex) { _log($"שים לב: הכנת אחסון הרישיון נכשלה ({ex.Message})"); }
+
+        if (!File.Exists(Path.Combine(o.LicenseSourceFolder, LicenseHandlerExe)))
+        {
+            _log($"שים לב: בחבילה אין {LicenseHandlerExe} (תיקיית license) — הקישור לקובצי .golic לא נרשם");
+            return;
+        }
+
+        try
+        {
+            int copied = CopyFolder(o.LicenseSourceFolder, LicenseHandlerFolder);
+            _log($"הועתקו {copied} קבצים אל {LicenseHandlerFolder}");
+        }
+        catch (Exception ex)
+        {
+            _log($"שים לב: כלי הרישיון לא הועתק ({ex.Message.Trim()})");
+            return;
+        }
+
+        try
+        {
+            string exe = Path.Combine(LicenseHandlerFolder, LicenseHandlerExe);
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,
+                                                                      Microsoft.Win32.RegistryView.Registry64);
+            using (var ext = hklm.CreateSubKey(@"SOFTWARE\Classes" + GoSupport.Licensing.LicenseConstants.FileExtension, true))
+                ext.SetValue("", "GoSupport.License");
+            using (var type = hklm.CreateSubKey(@"SOFTWARE\Classes\GoSupport.License", true))
+            {
+                type.SetValue("", "קובץ רישיון");
+                using (var icon = type.CreateSubKey("DefaultIcon", true)) icon.SetValue("", $"\"{exe}\",0");
+                using (var cmd = type.CreateSubKey(@"shell\open\command", true)) cmd.SetValue("", $"\"{exe}\" \"%1\"");
+            }
+            _log("קובצי .golic נפתחים בלחיצה כפולה בכלי התקנת הרישיון");
+        }
+        catch (Exception ex) { _log($"שים לב: רישום הקישור לקובצי .golic נכשל ({ex.Message})"); }
     }
 
     // One shortcut for the clerks and the phone-call workers: the site opens
@@ -1028,21 +1096,24 @@ public class Installer
     {
         _step("תיקיות העבודה של שתי האפליקציות");
 
-        var values = new List<string>();
+        // Folder -> its Hebrew name (HebrewFolderName; may be empty).
+        var folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string registry = "";
         using (var conn = new SqlConnection(ConnectionString(o)))
         {
             conn.Open();
             foreach (string table in new[] { "tbGAppSettings", "tbMainParameters" })
             {
-                using var cmd = new SqlCommand($"SELECT [Key], [Value] FROM {table}", conn);
+                using var cmd = new SqlCommand($"SELECT [Key], [Value], [HebrewFolderName] FROM {table}", conn);
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
                     string key = reader.IsDBNull(0) ? "" : reader.GetString(0);
                     string value = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim();
+                    string hebrew = reader.IsDBNull(2) ? "" : reader.GetString(2).Trim();
                     if (key == "FamilyRegistryDir") registry = value;
-                    else if (value.Length > 0) values.Add(value);
+                    else if (value.Length > 0 && (!folders.TryGetValue(value, out string? had) || had.Length == 0))
+                        folders[value] = hebrew;
                 }
             }
         }
@@ -1051,7 +1122,8 @@ public class Installer
             ? Path.GetFullPath(registry).TrimEnd('\\') + "\\" : null;
 
         int made = 0, existed = 0;
-        foreach (string value in values.Distinct(StringComparer.OrdinalIgnoreCase))
+        var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (value, hebrew) in folders)
         {
             if (!IsWorkFolder(value)) continue;
             string full = Path.GetFullPath(value).TrimEnd('\\');
@@ -1060,17 +1132,83 @@ public class Installer
 
             try
             {
-                if (Directory.Exists(full)) { existed++; continue; }
-                Directory.CreateDirectory(full);
-                made++;
-                _log($"נוצרה: {full}");
+                if (Directory.Exists(full)) existed++;
+                else
+                {
+                    Directory.CreateDirectory(full);
+                    made++;
+                    _log($"נוצרה: {full}");
+                }
+                if (hebrew.Length > 0 && WriteHebrewName(full, hebrew)) named.Add(full);
+                NameParentFolders(full, named);
             }
             catch (Exception ex)
             {
                 _log($"שים לב: התיקייה {full} לא נוצרה ({ex.Message})");
             }
         }
-        _log($"תיקיות עבודה: נוצרו {made}, היו קיימות {existed}");
+        _log($"תיקיות עבודה: נוצרו {made}, היו קיימות {existed}, עם שם בעברית {named.Count}");
+    }
+
+    // The container folders, which have no parameter row of their own - the
+    // same names the apps give them (YBD AppSettings.ParentFolders, Discount
+    // FolderNames).
+    private static readonly Dictionary<string, string> YbdParentNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [""] = "ניהול גביה", ["Import"] = "יבוא", ["Reports"] = "דוחות",
+        ["LegalProceedings"] = "הליכים משפטיים", ["HelperFiles"] = "קבצי עזר",
+    };
+    private static readonly Dictionary<string, string> DiscountParentNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [""] = "ניהול הנחות",
+    };
+
+    /// <summary>The app root of <paramref name="full"/> and its first-level folders, by name.</summary>
+    private void NameParentFolders(string full, HashSet<string> named)
+    {
+        var m = WorkRootPattern.Match(full);
+        if (!m.Success) return;
+        string root = full.Substring(0, m.Length).TrimEnd('\\');
+        bool ybd = root.EndsWith("MonicipalYBD", StringComparison.OrdinalIgnoreCase);
+        var names = ybd ? YbdParentNames : DiscountParentNames;
+
+        if (!named.Contains(root) && WriteHebrewName(root, names[""])) named.Add(root);
+
+        string rest = full.Length > root.Length ? full.Substring(root.Length + 1) : "";
+        string first = rest.Split('\\')[0];
+        if (first.Length > 0 && names.TryGetValue(first, out string? hebrew))
+        {
+            string folder = Path.Combine(root, first);
+            if (!named.Contains(folder) && Directory.Exists(folder) && WriteHebrewName(folder, hebrew))
+                named.Add(folder);
+        }
+    }
+
+    /// <summary>
+    /// Explorer shows <paramref name="folder"/> as <paramref name="hebrew"/>: a
+    /// desktop.ini (UTF-16 with BOM, hidden + system) and the folder marked
+    /// System - exactly what the apps write at startup (user, 2026-11-28: the
+    /// folders made by the installer showed only their English names until an
+    /// app was opened). A failure is not an error - the app writes it later.
+    /// </summary>
+    private static bool WriteHebrewName(string folder, string hebrew)
+    {
+        try
+        {
+            if (!Directory.Exists(folder)) return false;
+            string ini = Path.Combine(folder, "desktop.ini");
+            if (File.Exists(ini)) File.SetAttributes(ini, FileAttributes.Normal);
+            File.WriteAllText(ini, $"[.ShellClassInfo]\r\nLocalizedResourceName={hebrew}",
+                new System.Text.UnicodeEncoding(false, true));
+            File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System);
+            var dir = new DirectoryInfo(folder);
+            dir.Attributes |= FileAttributes.System;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static readonly System.Text.RegularExpressions.Regex WorkRootPattern = new(

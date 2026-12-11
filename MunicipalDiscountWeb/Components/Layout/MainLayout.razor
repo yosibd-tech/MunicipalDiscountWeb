@@ -35,6 +35,19 @@
     </AuthorizeView>
 </header>
 
+@* License about to expire / in grace: a line for the signed-in staff only. *@
+<AuthorizeView>
+    <Authorized>
+        @{ var licenseWarning = MunicipalDiscountWeb.Classes.LicenseGate.WarningText; }
+        @if (licenseWarning != null)
+        {
+            <div style="background:#fff3cd; color:#7a5a00; border-bottom:1px solid #e0c97a; padding:6px 16px; text-align:center;">
+                @licenseWarning
+            </div>
+        }
+    </Authorized>
+</AuthorizeView>
+
 <main class="page">
     @Body
 </main>

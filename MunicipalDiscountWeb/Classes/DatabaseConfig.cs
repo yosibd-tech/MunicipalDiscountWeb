@@ -41,6 +41,14 @@ public static class DatabaseConfig
         string encryptedPassword = cs.GetProperty("EncryptedPassword").GetString() ?? "";
         string additionalOptions = cs.GetProperty("AdditionalOptions").GetString() ?? "";
 
+        // Demo override: when the desktop shortcut launches the exe through the
+        // tools\launch_demo.vbs wrapper, that wrapper sets MUNICIPAL_DB_NAME to
+        // the demo database (YBD_Demo). Keeps the real appsettings untouched —
+        // running the exe directly still goes to the production database.
+        string? dbOverride = Environment.GetEnvironmentVariable("MUNICIPAL_DB_NAME");
+        if (!string.IsNullOrWhiteSpace(dbOverride))
+            database = dbOverride.Trim();
+
         if (string.IsNullOrEmpty(encryptedPassword))
         {
             throw new InvalidOperationException(

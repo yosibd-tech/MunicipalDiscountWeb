@@ -24,6 +24,16 @@
     <Content Update="appsettings.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
+  <!-- The GoSupport license check. ENFORCE_LICENSE is defined only by
+       build_install_package.ps1 (-p:EnforceLicense=true); a plain build skips it. -->
+  <PropertyGroup Condition="'$(EnforceLicense)' == 'true'">
+    <DefineConstants>$(DefineConstants);ENFORCE_LICENSE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\GoSupportLicensing\LicenseCore\LicenseCore.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- The last database script this build needs (DbVersionCheck). Set only by
          build_install_package.ps1 (-p:RequiredDbScript=NNNN_name.sql). -->

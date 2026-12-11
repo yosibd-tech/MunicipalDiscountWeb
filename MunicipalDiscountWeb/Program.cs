@@ -102,6 +102,10 @@ if (!app.Environment.IsDevelopment())
 
 // No HTTPS redirect: this runs plain HTTP on the municipal LAN (see SETUP.md).
 app.UseStaticFiles();
+
+// The GoSupport license (package builds only): locked → a page with the reason.
+app.UseLicenseGate();
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();

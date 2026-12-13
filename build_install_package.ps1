@@ -7,7 +7,9 @@
 #   <Output>\ybd\                                   the collection app (MonicipalYBD) + its Python scripts
 #   <Output>\Installation Guides\                   the Word guides (docs\*.docx), this
 #                                                   version's "extra steps" document
-#                                                   (docs\versions) and SETUP.md
+#                                                   (docs\versions) and SETUP.md as Word
+#                                                   ("SETUP - technical reference (HE).docx",
+#                                                   made with pandoc + Word)
 #   <Output>\START_HERE.txt                         which guide is for which job
 #                                                   (from START_HERE.template.txt)
 #
@@ -166,7 +168,43 @@ Get-ChildItem $docs -Filter '*.docx' -File | Where-Object { $_.Name -notlike '~$
     Copy-Item -Destination $guides -Force
 Get-ChildItem (Join-Path $docs 'versions') -Filter "Version $Version - *.docx" -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -notlike '~$*' } | Copy-Item -Destination $guides -Force
-Copy-Item (Join-Path $PSScriptRoot 'SETUP.md') $guides -Force
+
+# SETUP.md (the technical reference kept beside the code) goes in as Word, not
+# as .md (user, 2026-12-13). pandoc makes the docx with the Hebrew guide's
+# styles, right to left; Word then turns the code examples back to left to
+# right and gives the tables lines.
+$setupDocx = Join-Path $guides 'SETUP - technical reference (HE).docx'
+$pandoc = Get-Command pandoc -ErrorAction SilentlyContinue
+if (-not $pandoc) { throw "pandoc is not installed - it turns SETUP.md into Word." }
+& $pandoc.Source (Join-Path $PSScriptRoot 'SETUP.md') -f gfm -o $setupDocx `
+    --reference-doc (Join-Path $docs '2 - Updating the system (HE).docx') -M dir=rtl -M lang=he-IL
+if ($LASTEXITCODE -ne 0) { throw "pandoc could not convert SETUP.md." }
+$word = New-Object -ComObject Word.Application
+try {
+    $word.Visible = $false
+    $wdoc = $word.Documents.Open($setupDocx)
+    foreach ($para in $wdoc.Paragraphs) {
+        # Paragraph AND text runs left to right, or the Hebrew comments in
+        # the code examples scramble the line.
+        if ($para.Style.NameLocal -eq 'Source Code') {
+            $para.Range.Select()
+            $word.Selection.LtrPara()
+            $word.Selection.LtrRun()
+            $para.Alignment = 0             # left
+        }
+    }
+    foreach ($table in $wdoc.Tables) {
+        $table.Borders.Enable = 1
+        $table.Rows.AllowBreakAcrossPages = $true
+    }
+    $wdoc.Save()
+    $wdoc.Close()
+}
+finally {
+    $word.Quit()
+    [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word)
+}
+Write-Host "SETUP.md -> $setupDocx" -ForegroundColor Green
 $hasExtra = @(Get-ChildItem $guides -Filter "Version $Version - *.docx").Count -gt 0
 
 # A package built by an older script had SETUP.md at the top.

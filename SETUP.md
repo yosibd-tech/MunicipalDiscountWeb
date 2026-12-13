@@ -35,7 +35,7 @@
    `Database\Migrations\` (סקריפטי מסד הנתונים), `VERSION.txt`,
    `START_HERE.txt` (איזה מדריך לאיזו עבודה), ו-`Installation Guides\` — כל מדריכי ה-Word
    מ-`docs\`, מסמך "Version <גרסה> - extra steps" של הגרסה הזו אם יש (מ-`docs\versions\`),
-   והקובץ הזה (`SETUP.md`).
+   והקובץ הזה כקובץ Word (`SETUP - technical reference (HE).docx`, נוצר מ-`SETUP.md` בכל בנייה).
    אחרי כל שינוי קוד — לבנות גרסה חדשה ולהתקין שוב על השרת (ראו למטה).
 2. **אין צורך בגיבוי מסד הנתונים** — תוכנת ההתקנה בונה את המסד בעצמה (ראו ב.5).
 3. **קובץ רישום אוכלוסין** `YOSSI-APP-DATA.xlsx`.

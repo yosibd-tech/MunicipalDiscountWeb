@@ -167,6 +167,9 @@ public class SetupForm : Form
 
     private string _licenseSourceFolder = "";
 
+    /// <summary>The explanation of every field and button (SetTips).</summary>
+    private readonly ToolTip _tip = new() { InitialDelay = 400, ReshowDelay = 100, AutoPopDelay = 30000 };
+
     private readonly Button _install = new()
     {
         Text = "התקן",
@@ -218,6 +221,7 @@ public class SetupForm : Form
         Controls.Add(BuildHeader());
 
         FillDefaults();
+        SetTips();
 
         _install.Click += OnInstallClick;
 
@@ -419,16 +423,41 @@ public class SetupForm : Form
             Padding = new Padding(10, 8, 10, 8),
         };
 
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190F));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190F));   // set at the end
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40F));
 
-        AddSection(grid, "סוג ההתקנה");
-        grid.Controls.Add(_existingNote, 1, grid.RowCount);
-        grid.SetColumnSpan(_existingNote, 2);
+        AddSection(grid, "רישיון");
+        AddRow(grid, "טביעת האצבע של השרת:", _fingerprint);
+
+        var licenseTools = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            Margin = new Padding(0, 2, 0, 2),
+        };
+        licenseTools.Controls.Add(_copyFingerprint);
+        licenseTools.Controls.Add(_loadLicense);
+        licenseTools.Controls.Add(new Label
+        {
+            Text = "שלחו לספק את טביעת האצבע לקבלת רישיון",
+            AutoSize = true,
+            Margin = new Padding(0, 6, 0, 0),
+        });
+        grid.Controls.Add(licenseTools, 1, grid.RowCount);
+        grid.SetColumnSpan(licenseTools, 2);
         grid.RowCount++;
-        grid.Controls.Add(_updateOnly, 1, grid.RowCount);
-        grid.SetColumnSpan(_updateOnly, 2);
+
+        grid.Controls.Add(_licenseStatus, 1, grid.RowCount);
+        grid.SetColumnSpan(_licenseStatus, 2);
+        grid.RowCount++;
+
+        AddSection(grid, "סוג ההתקנה");
+        grid.Controls.Add(_existingNote, 0, grid.RowCount);
+        grid.SetColumnSpan(_existingNote, 3);
+        grid.RowCount++;
+        grid.Controls.Add(_updateOnly, 0, grid.RowCount);
+        grid.SetColumnSpan(_updateOnly, 3);
         grid.RowCount++;
 
         AddSection(grid, "קבצי האפליקציה");
@@ -518,32 +547,141 @@ public class SetupForm : Form
         _taskAccount.Enabled = false;
         _taskPassword.Enabled = false;
 
-        AddSection(grid, "רישיון");
-        AddRow(grid, "טביעת האצבע של השרת:", _fingerprint);
-
-        var licenseTools = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.RightToLeft,
-            AutoSize = true,
-            Margin = new Padding(0, 2, 0, 2),
-        };
-        licenseTools.Controls.Add(_copyFingerprint);
-        licenseTools.Controls.Add(_loadLicense);
-        licenseTools.Controls.Add(new Label
-        {
-            Text = "שלחו לספק את טביעת האצבע לקבלת רישיון",
-            AutoSize = true,
-            Margin = new Padding(0, 6, 0, 0),
-        });
-        grid.Controls.Add(licenseTools, 1, grid.RowCount);
-        grid.SetColumnSpan(licenseTools, 2);
-        grid.RowCount++;
-
-        grid.Controls.Add(_licenseStatus, 1, grid.RowCount);
-        grid.SetColumnSpan(_licenseStatus, 2);
-        grid.RowCount++;
+        // As wide as the longest caption, so each one stays on a single line.
+        grid.ColumnStyles[0].Width = _captions.Values.Max(l => TextRenderer.MeasureText(l.Text, Font).Width) + 10;
 
         return grid;
+    }
+
+    // ── the explanations ──────────────────────────────────────────────────
+
+    private readonly Dictionary<Control, Label> _captions = new();
+
+    // On the caption beside the field as well as on the field itself.
+    private void Tip(Control c, string text)
+    {
+        _tip.SetToolTip(c, text);
+        if (_captions.TryGetValue(c, out Label? caption)) _tip.SetToolTip(caption, text);
+
+        // Windows shows no tooltip on a greyed-out control - its mouse moves go to
+        // the panel behind it - so the panel shows it (update mode greys out many).
+        if (c.Parent is { } panel && _tipPanels.Add(panel))
+            panel.MouseMove += (_, e) =>
+            {
+                var under = panel.GetChildAtPoint(e.Location);
+                string wanted = under is { Enabled: false } ? _tip.GetToolTip(under) ?? "" : "";
+                if (_tip.GetToolTip(panel) != wanted) _tip.SetToolTip(panel, wanted);
+            };
+    }
+
+    private readonly HashSet<Control> _tipPanels = new();
+
+    private void SetTips()
+    {
+        Tip(_existingNote,
+            "המתקין מחפש התקנה קודמת בתיקיית ההתקנה של האתר.\n" +
+            "אם נמצאה — הנתונים שלה מולאו כאן, ואפשר לעדכן גרסה בלבד.");
+        Tip(_updateOnly,
+            "מסומן: מוחלפים רק קבצי האפליקציות, ומסד הנתונים מתעדכן.\n" +
+            "ההגדרות, התיקיות והמשימות המתוזמנות לא משתנות.\n" +
+            "לא מסומן: התקנה מלאה לפי כל השדות במסך.\n" +
+            "זמין רק כשיש כבר התקנה במחשב הזה.");
+        Tip(_source,
+            "התיקייה app שבתוך חבילת ההתקנה — קבצי האתר החדשים.\n" +
+            "מתמלאת לבד; בדרך כלל אין צורך לשנות.");
+        Tip(_target,
+            "לכאן יועתק האתר, ומכאן הוא ירוץ.\n" +
+            "מומלץ להשאיר את ברירת המחדל.");
+        Tip(_registryFolder,
+            "התיקייה שבה נשמר קובץ רישום האוכלוסין.\n" +
+            "המתקין יוצר אותה וחוסם את הגישה אליה:\n" +
+            "רק מנהלי המחשב, המערכת והחשבונות שכאן למטה.");
+        Tip(_registryFile,
+            "השם המדויק של קובץ האקסל, כולל הסיומת.\n" +
+            "את הקובץ עצמו מעתיקים לתיקייה אחרי ההתקנה.");
+        Tip(_registryWriter,
+            "חשבון Windows (או קבוצה) של מי שמחליף את הקובץ כל חודש,\n" +
+            "למשל DOMAIN\\IT-Registry.\n" +
+            "אפשר להשאיר ריק אם הוא מנהל במחשב הזה.");
+        Tip(_registryReader,
+            "חשבון Windows נוסף שיוכל לקרוא את הקובץ, אבל לא לשנות אותו.\n" +
+            "אפשר להשאיר ריק.");
+        Tip(_sqlServer,
+            "השרת שבו נמצא מסד הנתונים. ברשימה: השרתים שנמצאו במחשב הזה.\n" +
+            "שרת במחשב אחר — מקלידים את שמו, למשל SERVER\\SQLEXPRESS.");
+        Tip(_sqlDatabase,
+            "שם מסד הנתונים המשותף לכל האפליקציות.\n" +
+            "אם הוא עדיין לא קיים, ההתקנה יוצרת אותו.");
+        Tip(_sqlUser,
+            "משתמש של SQL Server (לא של Windows), למשל sa.\n" +
+            "האפליקציות יתחברו איתו. ליצירת מסד חדש הוא צריך הרשאת מנהל בשרת.");
+        Tip(_sqlPassword,
+            "הסיסמה של משתמש ה-SQL. היא נשמרת מוצפנת.");
+        Tip(_useExistingPassword,
+            "לוקח את הסיסמה מההתקנה הקודמת, בלי להקליד אותה שוב.\n" +
+            "עובד רק אם המערכת כבר הותקנה במחשב הזה.");
+        Tip(_showPassword,
+            "מציג את הסיסמה שהוקלדה, כדי לבדוק שאין בה טעות.");
+        Tip(_testDatabase,
+            "בודק שהשרת, המשתמש והסיסמה נכונים.\n" +
+            "לא משנה ולא מתקין דבר. כדאי ללחוץ לפני ההתקנה.");
+        Tip(_migrateDatabase,
+            "רק מסד הנתונים, בלי להתקין אפליקציות:\n" +
+            "יוצר אותו אם חסר, או מוסיף לו את העדכונים החדשים.\n" +
+            "ההתקנה הרגילה עושה זאת לבד.");
+        Tip(_resetAdmin,
+            "רק כשאף אחד לא מצליח להיכנס למערכת:\n" +
+            "מחזיר את המשתמש admin עם הסיסמה admin.\n" +
+            "חובה להחליף את הסיסמה מיד אחרי הכניסה.");
+        Tip(_port,
+            "המספר שבסוף כתובת האתר, למשל 5000.\n" +
+            "משנים רק אם תוכנה אחרת במחשב כבר משתמשת בו.\n" +
+            "המתקין פותח אותו בחומת האש של Windows.");
+        Tip(_managerProfile,
+            "התיקייה האישית של המנהל ב-Windows, למשל C:\\Users\\name.\n" +
+            "בתוכה נוצרות תיקיות הייבוא והדוחות.\n" +
+            "אם מתקין מישהו אחר — לבחור את התיקייה של המנהל, לא את שלו.");
+        Tip(_installDesktop,
+            "אפליקציית ההנחות למחשב של המנהל.\n" +
+            "בלי סימון היא לא תותקן ולא תעודכן.");
+        Tip(_desktopSource,
+            "התיקייה desktop שבתוך חבילת ההתקנה.\n" +
+            "מתמלאת לבד; בדרך כלל אין צורך לשנות.");
+        Tip(_desktopTarget,
+            "לכאן תותקן אפליקציית ההנחות.\n" +
+            "מומלץ להשאיר את ברירת המחדל.");
+        Tip(_installYbd,
+            "אפליקציית הגביה למחשב של המנהל.\n" +
+            "בלי סימון היא לא תותקן ולא תעודכן.");
+        Tip(_ybdSource,
+            "התיקייה ybd שבתוך חבילת ההתקנה.\n" +
+            "מתמלאת לבד; בדרך כלל אין צורך לשנות.");
+        Tip(_ybdTarget,
+            "לכאן תותקן אפליקציית הגביה.\n" +
+            "מומלץ להשאיר את ברירת המחדל.");
+        Tip(_createYbdTasks,
+            "הדוחות והייבוא ירוצו לבד בשעות קבועות, גם כשאף אחד לא מחובר.\n" +
+            "המחשב צריך להיות דלוק. בעדכון גרסה המשימות הקיימות נשארות.");
+        Tip(_taskAccount,
+            "החשבון שבו ירוצו המשימות המתוזמנות.\n" +
+            "מומלץ להשאיר MonicipalYBD-Runner: המתקין יוצר אותו לבד,\n" +
+            "והמשימות ימשיכו לרוץ גם כשהמנהל מתחלף.");
+        Tip(_taskPassword,
+            "להשאיר ריק עבור MonicipalYBD-Runner.\n" +
+            "רק אם נבחר חשבון אחר — סיסמת ה-Windows שלו.");
+        Tip(_fingerprint,
+            "המספר המזהה של המחשב הזה. הרישיון נוצר לפיו,\n" +
+            "ולכן רישיון של מחשב אחר לא יעבוד כאן.");
+        Tip(_copyFingerprint,
+            "מעתיק את טביעת האצבע, כדי לשלוח אותה לספק.");
+        Tip(_loadLicense,
+            "בוחרים את קובץ ה-golic שהתקבל מהספק, והוא מותקן מיד.\n" +
+            "אפשר לפני ההתקנה או אחריה, וגם לחידוש רישיון.");
+        Tip(_licenseStatus,
+            "מצב הרישיון של כל אפליקציה במחשב הזה.");
+        Tip(_install,
+            "מתחיל את ההתקנה או את עדכון הגרסה, לפי הבחירה למעלה.\n" +
+            "לפני הלחיצה יש לסגור את האפליקציות בכל המחשבים.");
     }
 
     private void UpdateTaskFields()
@@ -573,14 +711,16 @@ public class SetupForm : Form
     {
         int row = grid.RowCount;
 
-        grid.Controls.Add(new Label
+        var label = new Label
         {
             Text = caption,
             AutoSize = false,
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleRight,
             Height = 26,
-        }, 0, row);
+        };
+        grid.Controls.Add(label, 0, row);
+        _captions[box] = label;
 
         grid.Controls.Add(box, 1, row);
 
@@ -588,6 +728,7 @@ public class SetupForm : Form
         {
             var button = new Button { Text = "...", Width = 34, Height = 24, Dock = DockStyle.Fill };
             button.Click += (_, _) => PickFolder(textBox);
+            _tip.SetToolTip(button, "בחירת תיקייה מהמחשב");
             grid.Controls.Add(button, 2, row);
         }
 
@@ -661,14 +802,18 @@ public class SetupForm : Form
         ShowLicenseStatus();
     }
 
-    // One line per app: what the license on this server says today.
+    // What the license on this server says today, one line per app.
     private void ShowLicenseStatus()
     {
         try
         {
-            _licenseStatus.Text = string.Join("\n", GoSupport.Licensing.LicensedApp.All.Select(app =>
-                $"{GoSupport.Licensing.LicensedApp.HebrewName(app)}: " +
-                GoSupport.Licensing.LicenseService.Check(app).Message));
+            var apps = GoSupport.Licensing.LicensedApp.All
+                .Select(app => (Name: GoSupport.Licensing.LicensedApp.HebrewName(app),
+                                GoSupport.Licensing.LicenseService.Check(app).Message)).ToList();
+            // The same message for all of them (a new computer: no license) is said once.
+            _licenseStatus.Text = apps.Select(a => a.Message).Distinct().Count() == 1
+                ? apps[0].Message
+                : string.Join("\n", apps.Select(a => $"{a.Name}: {a.Message}"));
         }
         catch (Exception ex) { _licenseStatus.Text = "בדיקת הרישיון נכשלה: " + ex.Message; }
     }

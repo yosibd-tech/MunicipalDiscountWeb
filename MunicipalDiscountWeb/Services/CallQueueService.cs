@@ -6,7 +6,7 @@ namespace MunicipalDiscountWeb.Services;
 
 public sealed record CallRow(
     int Id, int ClientNumber, string Name, string CallType, DateTime? CreatedDate,
-    decimal CurrentDebt, decimal PrevDebt, string Phone1, string Phone2,
+    decimal CurrentDebt, decimal PrevDebt, decimal OlderDebt, string Phone1, string Phone2,
     bool Answered, int? RemarkId, DateTime? AnsweredDate);
 
 public sealed record RemarkOption(int Id, string Description);
@@ -59,7 +59,7 @@ public class CallQueueService
         await conn.OpenAsync();
         await using var cmd = new SqlCommand(@"
             SELECT Id, ClientNumber, Name, CallType, CreatedDate, CurrentDebt, OldDebt,
-                   Phone1, Phone2, Status, RemarkId, AnsweredDate
+                   Phone1, Phone2, Status, RemarkId, AnsweredDate, VeryOldDebt
             FROM   tbGCallQueue
             WHERE  UserId = @u AND Status IN (@pending, @answered)
             -- Newest first: rows the manager moved to this worker (inserted
@@ -81,6 +81,7 @@ public class CallQueueService
                 CreatedDate: r.IsDBNull(4) ? null : r.GetDateTime(4),
                 CurrentDebt: r.GetDecimal(5),
                 PrevDebt: r.GetDecimal(6),
+                OlderDebt: r.GetDecimal(12),   // every year before the previous one
                 Phone1: r.IsDBNull(7) ? "" : r.GetString(7),
                 Phone2: r.IsDBNull(8) ? "" : r.GetString(8),
                 Answered: r.GetString(9) == AnsweredStatus,

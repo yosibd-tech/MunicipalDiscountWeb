@@ -363,3 +363,15 @@ h1:focus { outline: none; }
 .calls-grid td { white-space: nowrap; }
 .calls-grid select { min-width: 160px; }
 .calls-grid a { color: var(--primary); }
+
+/* Column widths. Until a worker drags a header edge the table sizes itself; from
+   then on app.js sets .calls-grid to a fixed layout with a width per data-col. */
+.calls-grid th { position: relative; }
+.calls-grid .col-resizer {
+    position: absolute; top: 0; bottom: 0; inset-inline-end: 0;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+}
+.calls-grid .col-resizer:hover, .col-resizing .calls-grid .col-resizer:active { background: rgba(255,255,255,.45); }
+.col-resizing, .col-resizing * { cursor: col-resize !important; user-select: none; }

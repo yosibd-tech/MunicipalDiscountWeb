@@ -134,6 +134,7 @@ else
 
     private string CurrentCaption => "חוב שוטף";
     private string PrevCaption => $"חוב {(DateTime.Today.Year - 1) % 100:D2}";
+    private string OlderCaption => $"חוב עד {(DateTime.Today.Year - 2) % 100:D2}";
 
     private IEnumerable<CallRow> Pending => Sorted(_rows?.Where(r => !r.Answered));
     private IEnumerable<CallRow> Answered => Sorted(_rows?.Where(r => r.Answered));
@@ -274,6 +275,7 @@ else
             "date" => r => r.CreatedDate,
             "current" => r => r.CurrentDebt,
             "prev" => r => r.PrevDebt,
+            "older" => r => r.OlderDebt,
             _ => null,
         };
         if (key is null) return rows;
@@ -284,6 +286,11 @@ else
 
     private static string Tel(string phone) => new string(phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
 
+    // Drag handle on a header's edge. The dragging itself is in app.js, which finds
+    // the column by the header's data-col; the widths never go through the server.
+    private static readonly RenderFragment ColResizer =
+        @<span class="col-resizer" title="גרירה לשינוי רוחב העמודה. לחיצה כפולה מאפסת את כל העמודות."></span>;
+
     private RenderFragment RowsTable(IEnumerable<CallRow> rows, bool answered) => __builder =>
     {
         int n = 0;
@@ -291,20 +298,21 @@ else
             <table class="grid calls-grid">
                 <thead>
                     <tr>
-                        <th></th>
-                        <th>#</th>
-                        <th class="sortable" @onclick='() => SortBy("client")'>מספר לקוח@(Arrow("client"))</th>
-                        <th class="sortable" @onclick='() => SortBy("name")'>שם חייב@(Arrow("name"))</th>
-                        <th class="sortable" @onclick='() => SortBy("type")'>סוג@(Arrow("type"))</th>
-                        <th class="sortable" @onclick='() => SortBy("date")'>תאריך@(Arrow("date"))</th>
-                        <th class="sortable" @onclick='() => SortBy("current")'>@CurrentCaption@(Arrow("current"))</th>
-                        <th class="sortable" @onclick='() => SortBy("prev")'>@PrevCaption@(Arrow("prev"))</th>
-                        <th>טלפון 1</th>
-                        <th>טלפון 2</th>
-                        <th>תגובה</th>
+                        <th data-col="select"></th>
+                        <th data-col="n">#</th>
+                        <th class="sortable" data-col="client" @onclick='() => SortBy("client")'>מספר לקוח@(Arrow("client"))@(ColResizer)</th>
+                        <th class="sortable" data-col="name" @onclick='() => SortBy("name")'>שם חייב@(Arrow("name"))@(ColResizer)</th>
+                        <th class="sortable" data-col="type" @onclick='() => SortBy("type")'>סוג@(Arrow("type"))@(ColResizer)</th>
+                        <th class="sortable" data-col="date" @onclick='() => SortBy("date")'>תאריך@(Arrow("date"))@(ColResizer)</th>
+                        <th class="sortable" data-col="current" @onclick='() => SortBy("current")'>@CurrentCaption@(Arrow("current"))@(ColResizer)</th>
+                        <th class="sortable" data-col="prev" @onclick='() => SortBy("prev")'>@PrevCaption@(Arrow("prev"))@(ColResizer)</th>
+                        <th class="sortable" data-col="older" @onclick='() => SortBy("older")'>@OlderCaption@(Arrow("older"))@(ColResizer)</th>
+                        <th data-col="phone1">טלפון 1@(ColResizer)</th>
+                        <th data-col="phone2">טלפון 2@(ColResizer)</th>
+                        <th data-col="remark">תגובה@(ColResizer)</th>
                         @if (answered)
                         {
-                            <th>נענה בתאריך</th>
+                            <th data-col="answered">נענה בתאריך@(ColResizer)</th>
                         }
                     </tr>
                 </thead>
@@ -325,6 +333,7 @@ else
                             <td class="num">@row.CreatedDate?.ToString("dd/MM/yyyy HH:mm")</td>
                             <td class="num">@row.CurrentDebt.ToString("N0")</td>
                             <td class="num">@row.PrevDebt.ToString("N0")</td>
+                            <td class="num">@row.OlderDebt.ToString("N0")</td>
                             <td class="num">@if (row.Phone1 != "") { <a href="tel:@Tel(row.Phone1)">@row.Phone1</a> }</td>
                             <td class="num">@if (row.Phone2 != "") { <a href="tel:@Tel(row.Phone2)">@row.Phone2</a> }</td>
                             <td>
